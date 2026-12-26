@@ -182,3 +182,56 @@ def test_paste_any_ciphertext_bruteforce_and_rsa_token_endpoints():
     assert sd["success"] is True
     assert sd["recovered_d"] == kg["d"]
     assert sd["decrypted_plaintext"] == "RSA Paste!"
+
+
+def test_upgrade1_16bit_repeating_xor_and_vigenere_api():
+    # 16-bit Q-SPN encrypt + blind Grover crack
+    enc16 = client.post(
+        "/api/symmetric/encrypt",
+        json={"plaintext": "16-bit API quantum crack!", "key_bits": 16, "key_int": 55101, "mode": "ctr"},
+    )
+    assert enc16.status_code == 200
+    bf16 = client.post(
+        "/api/symmetric/grover-bruteforce",
+        json={"ciphertext_input": enc16.json()["encrypted_token"], "shots": 256},
+    )
+    assert bf16.status_code == 200
+    assert bf16.json()["recovered_key_int"] == 55101
+    assert bf16.json()["decrypted_plaintext"] == "16-bit API quantum crack!"
+
+    # Repeating-Key XOR encrypt + blind Grover crack + standalone decrypt
+    msg_rx = "Multi-byte XOR keys crack cleanly via batched Grover circuits over every key column!"
+    erx = client.post(
+        "/api/symmetric/encrypt-classic",
+        json={"plaintext": msg_rx, "cipher": "repeating_xor", "key_str": "CIPHER"},
+    )
+    assert erx.status_code == 200
+    bfrx = client.post(
+        "/api/symmetric/grover-bruteforce",
+        json={"ciphertext_input": erx.json()["ciphertext_hex"], "shots": 256},
+    )
+    assert bfrx.status_code == 200
+    assert bfrx.json()["recovered_key_str"] == "CIPHER"
+    assert bfrx.json()["decrypted_plaintext"] == msg_rx
+
+    drx = client.post(
+        "/api/symmetric/decrypt-pasted",
+        json={"ciphertext_input": erx.json()["ciphertext_hex"], "key_str": "CIPHER", "cipher_type": "repeating_xor"},
+    )
+    assert drx.status_code == 200
+    assert drx.json()["plaintext"] == msg_rx
+
+    # Vigenère encrypt + blind Grover crack + standalone decrypt
+    msg_vg = "Quantum computers apply amplitude amplification across every column of a Vigenere ciphertext to recover the full keyword!"
+    evg = client.post(
+        "/api/symmetric/encrypt-classic",
+        json={"plaintext": msg_vg, "cipher": "vigenere", "key_str": "QUANTUM"},
+    )
+    assert evg.status_code == 200
+    bfvg = client.post(
+        "/api/symmetric/grover-bruteforce",
+        json={"ciphertext_input": evg.json()["ciphertext_text"], "shots": 256},
+    )
+    assert bfvg.status_code == 200
+    assert bfvg.json()["recovered_key_str"] == "QUANTUM"
+    assert bfvg.json()["decrypted_plaintext"] == msg_vg

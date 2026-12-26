@@ -168,3 +168,72 @@ def test_modern_aes_gcm_detection_and_base64_xor():
     assert res_b64["success"] is True
     assert res_b64["recovered_key_int"] == 0x4D
     assert res_b64["decrypted_plaintext"] == msg
+
+
+def test_16bit_grover_qspn_coa_and_kpa():
+    """Verify 16-bit (65,536-key, 17-qubit, 201-iteration) Qiskit Grover cracking."""
+    msg = "OBSIDIAN breaks 16-bit symmetric ciphers with 17 qubits!"
+    enc = encrypt_message(msg, key_bits=16, key_int=48219, mode="ctr")
+    assert enc["keyspace_size"] == 65536
+
+    # Ciphertext-only blind attack on 16-bit token
+    coa = run_ciphertext_only_grover_attack(enc["encrypted_token"], cipher_type="auto", shots=512)
+    assert coa["success"] is True
+    assert coa["confidence"] == "HIGH"
+    assert coa["recovered_key_int"] == 48219
+    assert coa["decrypted_plaintext"] == msg
+    assert coa["top_measured_probability"] > 0.90
+    assert coa["num_qubits"] == 17
+    assert coa["iterations_used"] == 201
+
+    # Known-plaintext 16-bit attack
+    kpa = run_grover_attack(
+        key_bits=16,
+        known_plaintext_block=enc["known_plaintext_block"],
+        known_ciphertext_block=enc["known_ciphertext_block"],
+        ciphertext_hex=enc["ciphertext_hex"],
+        nonce=enc["nonce"],
+        mode="ctr",
+        original_byte_length=enc["original_byte_length"],
+        shots=512,
+    )
+    assert kpa["success"] is True
+    assert kpa["recovered_key_int"] == 48219
+    assert kpa["decrypted_plaintext"] == msg
+
+
+def test_repeating_xor_and_vigenere_batched_grover():
+    """Verify Multi-Byte Repeating-Key XOR and Vigenère multi-circuit quantum crackers."""
+    import base64
+    from backend.quantum.classical_grover import repeating_xor_encrypt_hex, vigenere_transform
+
+    # 1. Multi-Byte Repeating-Key XOR (Hex + Base64)
+    msg_rx = "Quantum circuits break repeating-key XOR by running parallel Grover oracles on every single key byte!"
+    rx = repeating_xor_encrypt_hex(msg_rx, "OBSIDIAN")
+    r_hex = run_ciphertext_only_grover_attack(rx["ciphertext_hex"], cipher_type="auto", shots=512)
+    assert r_hex["success"] is True
+    assert r_hex["detected_cipher"] == "repeating_xor"
+    assert r_hex["recovered_key_str"] == "OBSIDIAN"
+    assert r_hex["circuits_executed"] == 8
+    assert r_hex["decrypted_plaintext"] == msg_rx
+
+    b64_rx = base64.b64encode(bytes.fromhex(rx["ciphertext_hex"])).decode()
+    r_b64 = run_ciphertext_only_grover_attack(b64_rx, cipher_type="auto", shots=256)
+    assert r_b64["recovered_key_str"] == "OBSIDIAN"
+    assert r_b64["decrypted_plaintext"] == msg_rx
+
+    dec_rx = decrypt_pasted_ciphertext(rx["ciphertext_hex"], key_str="OBSIDIAN", cipher_type="repeating_xor")
+    assert dec_rx["plaintext"] == msg_rx
+
+    # 2. Vigenère Cipher (7-letter keyword QUANTUM)
+    msg_vg = "Quantum computers apply amplitude amplification across every column of a Vigenere ciphertext to recover the full secret keyword!"
+    vg_ct = vigenere_transform(msg_vg, "QUANTUM", decrypt=False)
+    r_vg = run_ciphertext_only_grover_attack(vg_ct, cipher_type="auto", shots=512)
+    assert r_vg["success"] is True
+    assert r_vg["detected_cipher"] == "vigenere"
+    assert r_vg["recovered_key_str"] == "QUANTUM"
+    assert r_vg["circuits_executed"] == 7
+    assert r_vg["decrypted_plaintext"] == msg_vg
+
+    dec_vg = decrypt_pasted_ciphertext(vg_ct, key_str="QUANTUM", cipher_type="vigenere")
+    assert dec_vg["plaintext"] == msg_vg

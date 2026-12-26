@@ -1171,6 +1171,41 @@ input[type="range"] {
   white-space: nowrap;
 }
 
+.key-tile-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.key-tile {
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.14), rgba(34, 211, 238, 0.08));
+  border: 1px solid rgba(16, 185, 129, 0.42);
+  border-radius: 8px;
+  padding: 6px 10px;
+  min-width: 66px;
+  text-align: center;
+  font-family: var(--mono);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.key-tile .pos {
+  font-size: 0.64rem;
+  color: var(--text-muted);
+}
+
+.key-tile .ch {
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: #ecfdf5;
+}
+
+.key-tile .sub {
+  font-size: 0.66rem;
+  color: var(--cyan);
+}
+
 /* Interactive SVG Tooltip */
 .svg-tooltip {
   position: fixed;

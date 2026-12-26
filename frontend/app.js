@@ -591,7 +591,9 @@ function drawBlochSphere(canvasId, coords, accentColor = "#22d3ee") {
  * ============================================================================ */
 
 const SAMPLE_CIPHERTEXTS = {
-  qspn: "QSPN1.6.ctr.7.38.16be52febb36d95529143c672ec323fb7988ae97e54aea8e5bc325c8ce56a5fdb13aa834819d00",
+  qspn16: "QSPN1.16.ctr.23826.48.0715d37f73e01e8757ca5257bca0ed3197ded7a25314c69df2a81edeffa9ed2097d116b7a078910ba829aaa1e12f531e",
+  repxor: "1e373227303c2c6e2c2b212a3120353d6f20212c2522613c2a32362830202f296229363064110e1c6f202a69363c2f20262c34693428332f232e3625640e3321392721692b3b202d232720692b27612b39272130643a2820282e36692f2c386e2d3b272c65",
+  vigenere: "Goaamoy simcnnqhm acifk qgpybngty azifuvccnmcad ucehme upeer waboma hz m Lcgrgydu wicaydjyxg mi duwoixl fxy fhef euwrrm eqoqoew!",
   xor: "12333e3e3f347a293f39283f2e7a2f34363539313f3e7a38237a1d28352c3f287b",
   caesar: "Haahjr ha khdu dpao xbhuabt jpyjbpaz!",
 };
@@ -603,21 +605,29 @@ function initSymmetricModule() {
   const updateEncryptControls = () => {
     const mode = modeSel.value;
     const isQspn = mode === "ctr" || mode === "ecb";
+    const isStringKey = mode === "repeating_xor" || mode === "vigenere";
     $("sym-key-bits-wrap").classList.toggle("hidden", !isQspn);
+    $("sym-key-int-wrap").classList.toggle("hidden", isStringKey);
+    $("sym-key-str-wrap").classList.toggle("hidden", !isStringKey);
+
     if (isQspn) {
       const n = Number(slider.value);
       const space = 1 << n;
       const iters = Math.max(1, Math.floor((Math.PI / 4) * Math.sqrt(space)));
       $("sym-key-bits-val").textContent = `${n} bits`;
-      $("sym-keyspace-label").textContent = `${space} keys, ~${iters} iters`;
+      $("sym-keyspace-label").textContent = `${space.toLocaleString()} keys, ~${iters} iters`;
       $("sym-key-int").max = space - 1;
       $("sym-key-int").placeholder = `Auto random (0–${space - 1})`;
     } else if (mode === "xor_hex") {
       $("sym-key-int").max = 255;
       $("sym-key-int").placeholder = "Auto random (1–255)";
-    } else {
+    } else if (mode === "caesar") {
       $("sym-key-int").max = 25;
       $("sym-key-int").placeholder = "Auto random shift (1–25)";
+    } else if (mode === "repeating_xor") {
+      $("sym-key-str").placeholder = "Multi-byte key (e.g. OBSIDIAN)";
+    } else if (mode === "vigenere") {
+      $("sym-key-str").placeholder = "Keyword A-Z (e.g. QUANTUM)";
     }
   };
   slider.addEventListener("input", updateEncryptControls);
@@ -636,19 +646,21 @@ function initSymmetricModule() {
       $("btn-grover-attack").innerHTML =
         state.groverMode === "coa"
           ? "&#9889; Brute-Force Pasted Ciphertext with Grover's Circuit"
-          : "&#9889; Launch Known-Plaintext Grover Circuit (2n+1 Qubits)";
+          : "&#9889; Launch Known-Plaintext Grover Circuit";
     });
   });
 
-  // Show extra raw Q-SPN options when user selects Q-SPN format and doesn't paste a QSPN1 token
-  const syncRawQspnOpts = () => {
+  // Show conditional format fields (raw Q-SPN hex params or multi-byte key length override)
+  const syncExtraBruteOpts = () => {
     const ctype = $("grover-cipher-type").value;
     const val = $("grover-paste-ct").value.trim();
-    const show = ctype === "qspn" && !val.startsWith("QSPN1.");
-    $("grover-qspn-raw-opts").classList.toggle("hidden", !show);
+    const showQspn = ctype === "qspn" && !val.startsWith("QSPN1.");
+    const showKeyLen = ctype === "repeating_xor" || ctype === "vigenere";
+    $("grover-qspn-raw-opts").classList.toggle("hidden", !showQspn);
+    $("grover-keylen-wrap").classList.toggle("hidden", !showKeyLen);
   };
-  $("grover-cipher-type").addEventListener("change", syncRawQspnOpts);
-  $("grover-paste-ct").addEventListener("input", syncRawQspnOpts);
+  $("grover-cipher-type").addEventListener("change", syncExtraBruteOpts);
+  $("grover-paste-ct").addEventListener("input", syncExtraBruteOpts);
 
   // Sample challenge buttons (test blind cracking with zero plaintext!)
   document.querySelectorAll("[data-sample]").forEach((btn) => {
@@ -657,17 +669,19 @@ function initSymmetricModule() {
       $("grover-paste-ct").value = SAMPLE_CIPHERTEXTS[kind] || "";
       $("grover-cipher-type").value = "auto";
       $("grover-crib").value = "";
-      syncRawQspnOpts();
+      $("grover-key-len").value = "";
+      syncExtraBruteOpts();
     });
   });
 
-  // Encrypt button (supports Q-SPN CTR, Q-SPN ECB, 8-bit XOR Hex, and Caesar Shift)
+  // Encrypt button (supports 3–16 bit Q-SPN CTR/ECB, 8-bit XOR, Repeating-Key XOR, Caesar, Vigenère)
   $("btn-sym-encrypt").addEventListener("click", async () => {
     const btn = $("btn-sym-encrypt");
     setLoading(btn, true, "Encrypting...");
     try {
       const mode = modeSel.value;
       const rawKey = $("sym-key-int").value.trim();
+      const rawKeyStr = $("sym-key-str").value.trim();
       const plaintext = $("sym-plaintext").value;
 
       if (mode === "ctr" || mode === "ecb") {
@@ -681,16 +695,15 @@ function initSymmetricModule() {
         state.symLastCiphertext = res.encrypted_token;
 
         $("sym-enc-output").classList.remove("hidden");
-        $("sym-out-key").textContent = `${res.key_int} (${res.key_binary} / ${res.key_hex})`;
+        $("sym-out-key").textContent = `${res.key_int} (${res.key_hex} · ${res.key_bits}b)`;
         $("sym-out-nonce").textContent = res.mode === "ctr" ? `CTR Nonce ${res.nonce}` : "ECB (No Nonce)";
         $("sym-out-pair-wrap").classList.remove("hidden");
-        $("sym-out-pair").textContent = `${res.known_plaintext_block} (${res.known_plaintext_binary}) → ${res.known_ciphertext_block} (${res.known_ciphertext_binary})`;
+        $("sym-out-pair").textContent = `${res.known_plaintext_block} → ${res.known_ciphertext_block}`;
         $("sym-out-meta").textContent = `${res.block_count} blocks / ${res.original_byte_length} bytes`;
         $("sym-out-ct").textContent = res.encrypted_token;
 
-        // Pre-fill standalone decryptor & KPA fields
         $("sym-dec-ct").value = res.encrypted_token;
-        $("sym-dec-key").value = res.key_int;
+        $("sym-dec-key").value = String(res.key_int);
         $("grover-known-p").value = res.known_plaintext_block;
         $("grover-known-c").value = res.known_ciphertext_block;
         $("sym-dec-result").classList.add("hidden");
@@ -702,24 +715,37 @@ function initSymmetricModule() {
         const res = await apiPost("/api/symmetric/encrypt-classic", {
           plaintext,
           cipher: mode,
-          key_int: rawKey === "" ? null : Number(rawKey),
+          key_int: mode === "xor_hex" || mode === "caesar" ? (rawKey === "" ? null : Number(rawKey)) : null,
+          key_str: mode === "repeating_xor" || mode === "vigenere" ? rawKeyStr || null : null,
         });
         state.symEnc = null;
-        const ctOut = mode === "xor_hex" ? res.ciphertext_hex : res.ciphertext_text;
+        const ctOut =
+          mode === "xor_hex" || mode === "repeating_xor" ? res.ciphertext_hex : res.ciphertext_text;
         state.symLastCiphertext = ctOut;
 
         $("sym-enc-output").classList.remove("hidden");
-        $("sym-out-key").textContent =
-          mode === "xor_hex"
-            ? `${res.key_int} (${res.key_hex}${res.key_char ? ` '${res.key_char}'` : ""})`
-            : `Shift +${res.key_int} (${res.key_hex})`;
-        $("sym-out-nonce").textContent = mode === "xor_hex" ? "8-bit Single-Byte XOR" : "Caesar Shift (26)";
+        if (mode === "xor_hex") {
+          $("sym-out-key").textContent = `${res.key_int} (${res.key_hex}${res.key_char ? ` '${res.key_char}'` : ""})`;
+          $("sym-out-nonce").textContent = "8-bit Single-Byte XOR";
+          $("sym-dec-key").value = String(res.key_int);
+        } else if (mode === "repeating_xor") {
+          $("sym-out-key").textContent = `"${res.key_str}" (${res.key_length} bytes / 0x${res.key_hex})`;
+          $("sym-out-nonce").textContent = `Repeating-Key XOR (${res.key_bits}-bit)`;
+          $("sym-dec-key").value = res.key_str;
+        } else if (mode === "vigenere") {
+          $("sym-out-key").textContent = `"${res.key_str}" (${res.key_length} letters)`;
+          $("sym-out-nonce").textContent = "Vigenère Keyword Cipher";
+          $("sym-dec-key").value = res.key_str;
+        } else {
+          $("sym-out-key").textContent = `Shift +${res.key_int} (${res.key_hex})`;
+          $("sym-out-nonce").textContent = "Caesar Shift (26)";
+          $("sym-dec-key").value = String(res.key_int);
+        }
         $("sym-out-pair-wrap").classList.add("hidden");
         $("sym-out-meta").textContent = `${ctOut.length} chars`;
         $("sym-out-ct").textContent = ctOut;
 
         $("sym-dec-ct").value = ctOut;
-        $("sym-dec-key").value = res.key_int;
         $("sym-dec-result").classList.add("hidden");
       }
     } catch (err) {
@@ -741,7 +767,6 @@ function initSymmetricModule() {
   $("btn-sym-send-ct").addEventListener("click", () => {
     const txt = $("sym-out-ct").textContent.trim();
     if (!txt || txt === "—") return;
-    // Switch to Ciphertext-Only paste mode and paste ONLY the encrypted string (zero plaintext/key!)
     state.groverMode = "coa";
     $("grover-mode-switch").querySelectorAll("[data-gmode]").forEach((b) => {
       b.classList.toggle("active", b.dataset.gmode === "coa");
@@ -750,28 +775,31 @@ function initSymmetricModule() {
     $("grover-kpa-inputs").classList.add("hidden");
     $("grover-paste-ct").value = txt;
     $("grover-cipher-type").value = "auto";
-    syncRawQspnOpts();
+    $("grover-key-len").value = "";
+    syncExtraBruteOpts();
     $("grover-paste-ct").focus();
   });
 
-  // Standalone Decryptor (works on ANY pasted QSPN1 token, XOR hex, raw hex, or Caesar text!)
+  // Standalone Decryptor (numeric key OR string keyword!)
   $("btn-sym-decrypt").addEventListener("click", async () => {
     const ct = $("sym-dec-ct").value.trim();
     const keyRaw = $("sym-dec-key").value.trim();
     if (!ct || keyRaw === "") {
-      alert("Paste an encrypted text and enter a key integer to decrypt.");
+      alert("Paste an encrypted text and enter a key (number or keyword) to decrypt.");
       return;
     }
     try {
       const mode = modeSel.value;
+      const isPureInt = /^\d+$/.test(keyRaw);
       const cipherType = ct.startsWith("QSPN1.")
         ? "qspn"
-        : mode === "xor_hex" || mode === "caesar"
+        : mode === "xor_hex" || mode === "repeating_xor" || mode === "caesar" || mode === "vigenere"
           ? mode
           : "auto";
       const res = await apiPost("/api/symmetric/decrypt-pasted", {
         ciphertext_input: ct,
-        key_int: Number(keyRaw),
+        key_int: isPureInt ? Number(keyRaw) : null,
+        key_str: isPureInt ? null : keyRaw,
         cipher_type: cipherType,
         key_bits: Number(slider.value),
         mode: mode === "ecb" ? "ecb" : "ctr",
@@ -779,7 +807,8 @@ function initSymmetricModule() {
       });
       const box = $("sym-dec-result");
       box.classList.remove("hidden", "error");
-      box.innerHTML = `<strong>Decrypted Output (Key ${res.key_int} / ${res.mode}):</strong> ${escapeHtml(res.plaintext)}`;
+      const keyLbl = res.key_str ? `"${res.key_str}"` : String(res.key_int);
+      box.innerHTML = `<strong>Decrypted Output (Key ${escapeHtml(keyLbl)} / ${escapeHtml(res.mode)}):</strong> ${escapeHtml(res.plaintext)}`;
     } catch (err) {
       const box = $("sym-dec-result");
       box.classList.remove("hidden");
@@ -788,7 +817,7 @@ function initSymmetricModule() {
     }
   });
 
-  // Grover Brute-Force Attack Button (dispatches Ciphertext-Only OR Known-Plaintext Pair!)
+  // Grover Brute-Force Attack Button (Ciphertext-Only OR Known-Plaintext Pair)
   $("btn-grover-attack").addEventListener("click", async () => {
     const btn = $("btn-grover-attack");
     const customIters = $("grover-iters").value.trim();
@@ -797,12 +826,13 @@ function initSymmetricModule() {
     if (state.groverMode === "coa") {
       const pasted = $("grover-paste-ct").value.trim();
       if (!pasted) {
-        alert("Paste any encrypted text (QSPN1 token, XOR hex, raw hex, or Caesar text) or click a Sample button.");
+        alert("Paste any encrypted text or click one of the Try sample buttons.");
         return;
       }
-      setLoading(btn, true, "Running Ciphertext-Only Grover Circuit...");
+      setLoading(btn, true, "Running Qiskit Grover Quantum Circuit(s)...");
       try {
         const rawNonce = $("grover-raw-nonce").value.trim();
+        const rawKeyLen = $("grover-key-len").value.trim();
         const res = await apiPost("/api/symmetric/grover-bruteforce", {
           ciphertext_input: pasted,
           cipher_type: $("grover-cipher-type").value,
@@ -810,6 +840,7 @@ function initSymmetricModule() {
           mode: $("grover-raw-mode").value,
           nonce: rawNonce === "" ? null : Number(rawNonce),
           known_crib: $("grover-crib").value.trim() || null,
+          key_len: rawKeyLen === "" ? null : Number(rawKeyLen),
           shots,
           iterations: customIters === "" ? null : Number(customIters),
         });
@@ -817,7 +848,7 @@ function initSymmetricModule() {
         renderGroverResults(res, true);
       } catch (err) {
         if (String(err.message).includes("404") || String(err.message).includes("Not Found")) {
-          alert("Backend needs a restart: stop run.py (Ctrl+C) and start it again so /api/symmetric/grover-bruteforce loads.");
+          alert("Backend needs a restart: stop run.py (Ctrl+C) and start it again.");
         } else {
           alert(`Grover brute-force error: ${err.message}`);
         }
@@ -827,14 +858,13 @@ function initSymmetricModule() {
       return;
     }
 
-    // Known-Plaintext Pair (P0 -> C0) Reversible Q-SPN Oracle mode
     const kp = $("grover-known-p").value.trim();
     const kc = $("grover-known-c").value.trim();
     if (kp === "" || kc === "") {
       alert("Encrypt a Q-SPN message first or enter a known (P₀, C₀) block pair.");
       return;
     }
-    setLoading(btn, true, "Running (2n+1)-Qubit Reversible Grover Oracle...");
+    setLoading(btn, true, "Running Qiskit Grover KPA Circuit...");
     try {
       const keyBits = state.symEnc ? state.symEnc.key_bits : Number(slider.value);
       const res = await apiPost("/api/symmetric/grover-attack", {
@@ -871,6 +901,7 @@ function initSymmetricModule() {
       $("grover-prob").textContent = "Infeasible";
       $("grover-speedup").textContent = `${rep.grover_queries} vs ${rep.classical_queries}`;
       $("grover-perf").textContent = `${rep.logical_qubits_needed}`;
+      $("grover-key-tiles-wrap").classList.add("hidden");
       $("grover-decrypted-box").classList.add("hidden");
       $("grover-candidates-wrap").classList.add("hidden");
       $("grover-charts").classList.add("hidden");
@@ -879,23 +910,49 @@ function initSymmetricModule() {
 
     if (isCoa) {
       if (res.success && res.confidence !== "LOW") {
-        verdict.textContent = `CIPHERTEXT CRACKED (${res.detected_cipher_label} · Confidence: ${res.confidence}) in ${res.iterations_used} Grover iterations!`;
+        const circuitsTxt = res.circuits_executed
+          ? `${res.circuits_executed} batched Grover circuits (${res.quantum_oracle_calls} total oracle calls)`
+          : `${res.iterations_used} Grover iterations`;
+        verdict.textContent = `CIPHERTEXT CRACKED (${res.detected_cipher_label} · Confidence: ${res.confidence}) via ${circuitsTxt}!`;
       } else {
         verdict.className = "verdict-banner warn";
-        verdict.textContent = `No key in the ${res.keyspace_size}-key ${res.detected_cipher_label} space produced readable plaintext. Supported formats: Q-SPN (3–8 bit token/hex), 8-bit XOR (hex/Base64), or Caesar text. High-bit ciphers (AES-128/256) cannot be brute-forced on a classical simulator.`;
+        verdict.textContent = `No key in the ${res.detected_cipher_label} space produced high-confidence plaintext. Supported: 3–16 bit Q-SPN, 8-bit & Multi-Byte XOR (hex/Base64), Caesar, Vigenère.`;
       }
       $("grover-working-key-full").textContent = res.winning_key_display;
     } else {
       verdict.textContent = res.success
-        ? `KEY CRACKED! Reversible (2n+1)-qubit oracle recovered key ${res.recovered_key_int} (${res.recovered_key_binary}) in ${res.iterations_used} iterations.`
+        ? `KEY CRACKED! Grover oracle recovered ${res.key_bits}-bit key ${res.recovered_key_int} (${res.recovered_key_hex}) in ${res.iterations_used} iterations.`
         : `Oracle ran ${res.iterations_used} iterations — try optimal iterations = ${res.optimal_iterations}.`;
       $("grover-working-key-full").textContent = `Key ${res.recovered_key_int} (${res.recovered_key_binary} / ${res.recovered_key_hex})`;
     }
 
-    $("grover-key").textContent = `${res.recovered_key_int} (${res.recovered_key_binary})`;
+    // Parallel key tiles for Multi-Byte XOR / Vigenère
+    if (res.per_position_keys && res.per_position_keys.length > 0) {
+      $("grover-key-tiles-wrap").classList.remove("hidden");
+      $("grover-key-tiles").innerHTML = res.per_position_keys
+        .map(
+          (p) => `
+          <div class="key-tile" title="${escapeHtml(p.label)} · Binary ${p.key_binary}">
+            <span class="pos">#${p.position}</span>
+            <span class="ch">${escapeHtml(p.char)}</span>
+            <span class="sub">${escapeHtml(p.key_hex)} · ${(p.probability * 100).toFixed(0)}%</span>
+          </div>
+        `
+        )
+        .join("");
+      $("grover-key").textContent = `"${res.recovered_key_str}" (${res.recovered_key_length} pos)`;
+      $("grover-perf").textContent = `${res.circuits_executed}×${res.num_qubits}q / ${res.elapsed_ms} ms`;
+    } else {
+      $("grover-key-tiles-wrap").classList.add("hidden");
+      $("grover-key").textContent =
+        res.key_bits > 8
+          ? `${res.recovered_key_int} (${res.recovered_key_hex})`
+          : `${res.recovered_key_int} (${res.recovered_key_binary})`;
+      $("grover-perf").textContent = `${res.num_qubits}q / ${res.elapsed_ms} ms`;
+    }
+
     $("grover-prob").textContent = `${(res.top_measured_probability * 100).toFixed(2)}%`;
     $("grover-speedup").textContent = `${res.quantum_oracle_calls} vs ${res.classical_avg_queries} (${res.speedup_vs_classical_avg}×)`;
-    $("grover-perf").textContent = `${res.num_qubits}q / ${res.elapsed_ms} ms`;
 
     if (res.decrypted_plaintext !== null && res.decrypted_plaintext !== undefined) {
       $("grover-decrypted-box").classList.remove("hidden");
@@ -904,7 +961,6 @@ function initSymmetricModule() {
       $("grover-decrypted-box").classList.add("hidden");
     }
 
-    // Top measured candidate keys table (shown in Ciphertext-Only mode)
     if (isCoa && res.top_candidates && res.top_candidates.length > 0) {
       $("grover-candidates-wrap").classList.remove("hidden");
       $("grover-candidates-table").innerHTML = `
@@ -914,7 +970,7 @@ function initSymmetricModule() {
               <th>Key</th>
               <th>Prob</th>
               <th>Score</th>
-              <th>Decrypted Plaintext Preview</th>
+              <th>Decrypted Preview / Position</th>
             </tr>
           </thead>
           <tbody>
@@ -1475,7 +1531,7 @@ async function checkHealth() {
     const res = await fetch("/api/health");
     const data = await res.json();
     pill.classList.add("ready");
-    pill.innerHTML = `<span class="dot"></span><span>Qiskit ${data.qiskit_version} &middot; Aer ${data.qiskit_aer_version} &middot; v2.2</span>`;
+    pill.innerHTML = `<span class="dot"></span><span>Qiskit ${data.qiskit_version} &middot; Aer ${data.qiskit_aer_version} &middot; v2.3</span>`;
   } catch {
     pill.innerHTML = `<span class="dot"></span><span>Backend Offline</span>`;
   }

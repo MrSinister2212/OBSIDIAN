@@ -13,6 +13,7 @@ import qiskit
 import qiskit_aer
 
 from backend.quantum.bb84_qkd import bb84_decrypt_text, bb84_encrypt_text, run_bb84_simulation
+from backend.quantum.classical_grover import repeating_xor_encrypt_hex, vigenere_transform
 from backend.quantum.qotp import run_qotp_state_protocol, run_qotp_text_decrypt, run_qotp_text_encrypt
 from backend.quantum.rsa_shor import generate_rsa_keys, rsa_decrypt_text, rsa_encrypt_text, run_shor_attack
 from backend.quantum.symmetric_grover import (
@@ -144,6 +145,7 @@ def api_grover_bruteforce(req: GroverBruteforceRequest) -> Dict[str, Any]:
             known_crib=req.known_crib,
             shots=req.shots,
             iterations=req.iterations,
+            key_len=req.key_len,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -155,6 +157,7 @@ def api_decrypt_pasted(req: StandaloneDecryptRequest) -> Dict[str, Any]:
         return decrypt_pasted_ciphertext(
             ciphertext_input=req.ciphertext_input,
             key_int=req.key_int,
+            key_str=req.key_str,
             cipher_type=req.cipher_type,
             key_bits=req.key_bits,
             mode=req.mode,
@@ -172,6 +175,19 @@ def api_encrypt_classic(req: ClassicEncryptRequest) -> Dict[str, Any]:
         if req.cipher == "xor_hex":
             k = req.key_int if req.key_int is not None else (_secrets.randbelow(255) + 1)
             return xor_encrypt_hex(req.plaintext, k)
+        if req.cipher == "repeating_xor":
+            key_str = (req.key_str or "").strip() or "OBSIDIAN"
+            return repeating_xor_encrypt_hex(req.plaintext, key_str)
+        if req.cipher == "vigenere":
+            kw = "".join(ch.upper() for ch in (req.key_str or "") if ch.isalpha()) or "QUANTUM"
+            ct = vigenere_transform(req.plaintext, kw, decrypt=False)
+            return {
+                "cipher": "vigenere",
+                "key_str": kw,
+                "key_length": len(kw),
+                "key_bits": len(kw) * 5,
+                "ciphertext_text": ct,
+            }
         k = (req.key_int % 26) if req.key_int is not None else (_secrets.randbelow(25) + 1)
         ct = caesar_shift_text(req.plaintext, k)
         return {

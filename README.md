@@ -4,11 +4,13 @@
 
 ## Features & Modules
 
-1. **Symmetric Encryptor + Grover's Algorithm Quantum Brute-Force**
-   - Implements a reversible Toffoli-cascade + CNOT-diffusion block cipher $E_k(P) = S_1(S_0(P) \oplus k)$ supporting configurable 3–8 bit keys in **CTR** and **ECB** modes, plus **Single-Byte XOR (8-bit hex/Base64)** and **Caesar / ROT-N** ciphers.
-   - **Ciphertext-Only Grover Brute-Force (Paste Any Ciphertext)**: Paste any encrypted text (`QSPN1.` token, raw Q-SPN hex—even with unknown nonce for $\le 5$-bit keys—8-bit XOR hex/Base64, or Caesar text) with **zero plaintext required**. Grover's Qiskit circuit amplifies the working key in $O(\sqrt{N/M})$ iterations, reports the exact key that worked, decrypts the text, and ranks the top quantum-measured candidates.
+1. **Symmetric Encryptor + 16-Bit & Multi-Circuit Grover's Algorithm Quantum Brute-Force**
+   - Implements a reversible Toffoli-cascade + CNOT-diffusion block cipher $E_k(P) = S_1(S_0(P) \oplus k)$ supporting configurable **3–16 bit keys (up to 65,536 keys!)** in **CTR** and **ECB** modes, plus **Single-Byte XOR (8-bit hex/Base64)**, **Multi-Byte Repeating-Key XOR**, **Caesar / ROT-N**, and **Vigenère** ciphers.
+   - **Ciphertext-Only Grover Brute-Force (Paste Any Ciphertext)**: Paste any encrypted text (`QSPN1.` 3–16 bit token, raw Q-SPN hex—even with unknown nonce for $\le 5$-bit keys—8-bit or Multi-Byte Repeating-Key XOR hex/Base64, Caesar, or Vigenère text) with **zero plaintext required**.
+     - **16-bit Q-SPN**: Runs a 17-qubit, 201-iteration Qiskit Grover circuit (~163× speedup over classical average) with vectorized NumPy key sweeping.
+     - **Multi-Byte XOR & Vigenère**: Estimates key length via normalized Hamming distance / Friedman Index of Coincidence + coordinate-descent refinement, then executes **$L$ batched parallel Qiskit Grover circuits** (9q per XOR byte / 6q per Vigenère letter) to recover the entire keyword.
    - **Post-Quantum / High-Bit Cipher Detection**: Automatically detects structured modern ciphertexts (`EOE1.` AES-256-GCM + PBKDF2, OpenSSL `Salted__`, Fernet `gAAAAA`, OpenPGP) and displays a classical vs. Grover quantum feasibility report instead of false positives.
-   - **Known-Plaintext Reversible Oracle Mode**: Runs a $(2n+1)$-qubit Qiskit Grover circuit where the reversible Q-SPN cipher executes inside the quantum oracle $U_f$ with phase kickback and Bennett uncomputation.
+   - **Known-Plaintext Reversible Oracle Mode**: Runs a $(2n+1)$-qubit reversible gate oracle (3–8 bits) or $(n+1)$-qubit scalable phase oracle (9–16 bits).
    - Plots **Qiskit simulated vs. theoretical amplitude amplification** $\sin^2((2t+1)\theta)$ and key measurement histograms.
 
 2. **BB84 Quantum Key Distribution (QKD) + OTP Encryption**

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>OBSIDIAN — Qiskit Quantum Cryptography &amp; Cryptanalysis Lab</title>
-  <link rel="stylesheet" href="/static/styles.css?v=3" />
+  <link rel="stylesheet" href="/static/styles.css?v=5" />
 </head>
 <body>
   <div class="app-shell">
@@ -80,15 +80,15 @@
       <section id="tab-symmetric" class="tab-panel active">
         <div class="module-banner">
           <div>
-            <h2>Symmetric Encryptor &amp; Grover's Quantum Brute-Force</h2>
+            <h2>Symmetric Encryptor &amp; 16-Bit / Multi-Circuit Grover Brute-Force</h2>
             <p>
-              Encrypt messages or <strong>paste any encrypted text directly</strong> (Q-SPN token/hex, 8-bit XOR hex, or Caesar text) with <strong>zero plaintext required</strong>.
-              Grover's Qiskit circuit amplifies the valid key in <strong>O(&radic;N)</strong> oracle queries, recovers the exact key that worked, and decrypts the ciphertext.
+              Encrypt messages or <strong>paste any encrypted text directly</strong> (3–16 bit Q-SPN up to <strong>65,536 keys</strong>, 8-bit &amp; <strong>Multi-Byte Repeating-Key XOR</strong>, <strong>Caesar</strong>, or <strong>Vigen&egrave;re</strong>) with <strong>zero plaintext required</strong>.
+              Batched Qiskit Grover circuits amplify every key byte/letter in <strong>O(&radic;N)</strong> oracle queries and reveal the exact key that worked.
             </p>
           </div>
           <div class="badge-row">
-            <span class="chip cyan">Ciphertext-Only &amp; KPA Oracles</span>
-            <span class="chip violet">Quadratic O(&radic;N) Speedup</span>
+            <span class="chip cyan">Up to 16-bit (65,536 Keys)</span>
+            <span class="chip violet">Multi-Byte XOR &amp; Vigen&egrave;re</span>
           </div>
         </div>
 
@@ -97,34 +97,40 @@
           <div class="card">
             <div class="card-header">
               <h3>1. Encryptor &amp; Standalone Decryptor</h3>
-              <span class="card-tag">Q-SPN / XOR / Caesar</span>
+              <span class="card-tag">Q-SPN / XOR / Vigen&egrave;re</span>
             </div>
 
             <div class="form-group">
               <label for="sym-plaintext">Plaintext Message</label>
-              <textarea id="sym-plaintext" rows="2">Quantum supremacy breaks symmetric keys faster!</textarea>
+              <textarea id="sym-plaintext" rows="2">Quantum supremacy breaks symmetric keys faster across every column!</textarea>
             </div>
 
             <div class="form-row">
               <div class="form-group">
                 <label for="sym-mode">Encryption Cipher</label>
                 <select id="sym-mode">
-                  <option value="ctr" selected>Q-SPN Block Cipher (CTR)</option>
-                  <option value="ecb">Q-SPN Block Cipher (ECB)</option>
+                  <option value="ctr" selected>Q-SPN Block Cipher (CTR, 3–16 bit)</option>
+                  <option value="ecb">Q-SPN Block Cipher (ECB, 3–16 bit)</option>
                   <option value="xor_hex">Single-Byte XOR (8-bit Hex)</option>
+                  <option value="repeating_xor">Repeating-Key XOR (Multi-Byte Hex)</option>
                   <option value="caesar">Caesar / ROT-N Shift (Text)</option>
+                  <option value="vigenere">Vigen&egrave;re Cipher (Keyword Text)</option>
                 </select>
               </div>
               <div class="form-group" id="sym-key-bits-wrap">
                 <label for="sym-key-bits">Key Size: <strong id="sym-key-bits-val">5 bits</strong> (<span id="sym-keyspace-label">32 keys, ~4 iters</span>)</label>
-                <input id="sym-key-bits" type="range" min="3" max="8" value="5" />
+                <input id="sym-key-bits" type="range" min="3" max="16" value="5" />
               </div>
             </div>
 
             <div class="form-row">
-              <div class="form-group">
+              <div class="form-group" id="sym-key-int-wrap">
                 <label for="sym-key-int">Secret Key Integer <small class="muted">(blank = random)</small></label>
-                <input id="sym-key-int" type="number" min="0" max="31" placeholder="Auto random (0–31)" />
+                <input id="sym-key-int" type="number" min="0" max="65535" placeholder="Auto random (0–31)" />
+              </div>
+              <div class="form-group hidden" id="sym-key-str-wrap">
+                <label for="sym-key-str">Secret Keyword / Multi-Byte Key</label>
+                <input id="sym-key-str" type="text" maxlength="32" placeholder="e.g. OBSIDIAN or QUANTUM" value="OBSIDIAN" />
               </div>
               <div class="form-group align-end">
                 <button id="btn-sym-encrypt" class="btn btn-primary full-width">Encrypt Message</button>
@@ -155,14 +161,14 @@
             <div class="divider"></div>
             <div class="sub-header">
               <h4>Standalone Decryptor</h4>
-              <small class="muted">Paste any encrypted text + test a key</small>
+              <small class="muted">Paste any encrypted text + key (number or keyword)</small>
             </div>
             <div class="form-group">
-              <textarea id="sym-dec-ct" rows="2" placeholder="Paste QSPN1 token, XOR hex, raw hex, or Caesar ciphertext..."></textarea>
+              <textarea id="sym-dec-ct" rows="2" placeholder="Paste QSPN1 token, XOR/Repeating-XOR hex, Caesar, or Vigenère ciphertext..."></textarea>
             </div>
             <div class="form-row compact">
               <div class="form-group">
-                <input id="sym-dec-key" type="number" min="0" max="255" placeholder="Key integer (e.g. 42)" />
+                <input id="sym-dec-key" type="text" placeholder="Key (e.g. 48219, 106, or OBSIDIAN)" />
               </div>
               <div class="form-group">
                 <button id="btn-sym-decrypt" class="btn btn-secondary full-width">Decrypt Pasted Text</button>
@@ -185,30 +191,40 @@
             <div id="grover-coa-inputs" class="stack-sm">
               <div class="form-group">
                 <label for="grover-paste-ct">Paste Encrypted Text / Ciphertext <small class="muted">(zero plaintext needed)</small></label>
-                <textarea id="grover-paste-ct" rows="3" placeholder="Paste any QSPN1... token, raw hex, 8-bit XOR hex, or Caesar encrypted text..."></textarea>
+                <textarea id="grover-paste-ct" rows="3" placeholder="Paste any 3–16 bit QSPN1 token, XOR/Multi-Byte XOR hex or Base64, Caesar, or Vigenère text..."></textarea>
               </div>
 
               <div class="sample-bar">
                 <span class="muted">Try sample:</span>
-                <button class="preset-btn" type="button" data-sample="qspn">Q-SPN 6-bit Token</button>
-                <button class="preset-btn" type="button" data-sample="xor">8-bit XOR Hex</button>
-                <button class="preset-btn" type="button" data-sample="caesar">Caesar Text</button>
+                <button class="preset-btn" type="button" data-sample="qspn16">Q-SPN 16-bit (65K)</button>
+                <button class="preset-btn" type="button" data-sample="repxor">Multi-Byte XOR</button>
+                <button class="preset-btn" type="button" data-sample="vigenere">Vigen&egrave;re Text</button>
+                <button class="preset-btn" type="button" data-sample="xor">8-bit XOR</button>
+                <button class="preset-btn" type="button" data-sample="caesar">Caesar</button>
               </div>
 
               <div class="form-row">
                 <div class="form-group">
                   <label for="grover-cipher-type">Cipher Format</label>
                   <select id="grover-cipher-type">
-                    <option value="auto" selected>Auto-Detect (QSPN1 / XOR Hex / Caesar)</option>
-                    <option value="qspn">Q-SPN Ciphertext (Token or Raw Hex)</option>
-                    <option value="xor_hex">Single-Byte XOR (Hex, 8-bit key)</option>
+                    <option value="auto" selected>Auto-Detect (All Supported Ciphers)</option>
+                    <option value="qspn">Q-SPN Ciphertext (3–16 bit Token / Raw Hex)</option>
+                    <option value="xor_hex">Single-Byte XOR (8-bit Hex / Base64)</option>
+                    <option value="repeating_xor">Repeating-Key XOR (Multi-Byte Hex / Base64)</option>
                     <option value="caesar">Caesar / ROT-N Shift (Text)</option>
+                    <option value="vigenere">Vigen&egrave;re Cipher (Multi-Letter Keyword)</option>
                   </select>
                 </div>
                 <div class="form-group">
                   <label for="grover-crib">Expected Word Hint <small class="muted">(optional)</small></label>
                   <input id="grover-crib" type="text" placeholder="Optional crib (e.g. secret)" />
                 </div>
+              </div>
+
+              <!-- Optional key length override for Multi-Byte XOR / Vigenère -->
+              <div id="grover-keylen-wrap" class="form-group hidden">
+                <label for="grover-key-len">Key Length Override <small class="muted">(2–16, blank = auto-detect via Hamming / IC)</small></label>
+                <input id="grover-key-len" type="number" min="2" max="16" placeholder="Auto-detect key length (2–16)" />
               </div>
 
               <!-- Optional raw Q-SPN hex params (only needed for raw hex without QSPN1 prefix) -->
@@ -222,6 +238,10 @@
                     <option value="6">6 bits</option>
                     <option value="7">7 bits</option>
                     <option value="8">8 bits</option>
+                    <option value="10">10 bits (1K)</option>
+                    <option value="12">12 bits (4K)</option>
+                    <option value="14">14 bits (16K)</option>
+                    <option value="16">16 bits (65K)</option>
                   </select>
                 </div>
                 <div class="form-group">
@@ -233,7 +253,7 @@
                 </div>
                 <div class="form-group">
                   <label for="grover-raw-nonce">Nonce <small class="muted">(blank=auto)</small></label>
-                  <input id="grover-raw-nonce" type="number" min="0" max="255" placeholder="Auto search" />
+                  <input id="grover-raw-nonce" type="number" min="0" max="65535" placeholder="Auto search" />
                 </div>
               </div>
             </div>
@@ -242,11 +262,11 @@
             <div id="grover-kpa-inputs" class="form-row hidden">
               <div class="form-group">
                 <label for="grover-known-p">Known Input Block (P&#8320;)</label>
-                <input id="grover-known-p" type="number" min="0" max="255" placeholder="Auto-filled on Q-SPN Encrypt" />
+                <input id="grover-known-p" type="number" min="0" max="65535" placeholder="Auto-filled on Q-SPN Encrypt" />
               </div>
               <div class="form-group">
                 <label for="grover-known-c">Known Output Block (C&#8320;)</label>
-                <input id="grover-known-c" type="number" min="0" max="255" placeholder="Auto-filled on Q-SPN Encrypt" />
+                <input id="grover-known-c" type="number" min="0" max="65535" placeholder="Auto-filled on Q-SPN Encrypt" />
               </div>
             </div>
 
@@ -262,7 +282,7 @@
               </div>
               <div class="form-group">
                 <label for="grover-iters">Grover Iterations <small class="muted">(blank = optimal)</small></label>
-                <input id="grover-iters" type="number" min="1" max="40" placeholder="Optimal floor(&pi;/4 &middot; &radic;(N/M))" />
+                <input id="grover-iters" type="number" min="1" max="250" placeholder="Optimal floor(&pi;/4 &middot; &radic;(N/M))" />
               </div>
             </div>
 
@@ -276,13 +296,20 @@
                 <span class="label">KEY THAT WORKED (RECOVERED BY GROVER QUANTUM CIRCUIT)</span>
                 <strong id="grover-working-key-full" class="mono">—</strong>
               </div>
+              <div id="grover-key-tiles-wrap" class="hidden">
+                <div class="sub-header" style="margin-bottom:6px;">
+                  <h4>Parallel Grover Circuits Key Breakdown</h4>
+                  <small class="muted">1 independent Qiskit Grover circuit per key byte/letter</small>
+                </div>
+                <div id="grover-key-tiles" class="key-tile-strip"></div>
+              </div>
               <div id="grover-decrypted-box" class="decrypted-banner hidden">
                 <span class="label">CRACKED &amp; DECRYPTED PLAINTEXT</span>
                 <p id="grover-decrypted-text"></p>
               </div>
               <div class="kpi-row">
                 <div class="kpi">
-                  <span>Key (Dec / Bin)</span>
+                  <span>Key / Size</span>
                   <strong id="grover-key" class="mono emerald-text">—</strong>
                 </div>
                 <div class="kpi">
@@ -882,6 +909,6 @@
   <!-- Global Hover Tooltip for Interactive SVG Circuit Gates -->
   <div id="svg-tooltip" class="svg-tooltip hidden"></div>
 
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/app.js?v=5"></script>
 </body>
 </html>

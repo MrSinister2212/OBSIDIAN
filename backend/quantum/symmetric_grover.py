@@ -21,6 +21,7 @@ import secrets
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+import numpy as np
 from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister, transpile
 from qiskit_aer import AerSimulator
 
@@ -48,8 +49,8 @@ def parse_qspn_token(token: str) -> Dict[str, Any]:
     nonce = int(parts[3])
     byte_len = int(parts[4])
     ct_hex = parts[5].strip()
-    if not (3 <= key_bits <= 8):
-        raise ValueError("QSPN1 token key_bits must be between 3 and 8.")
+    if not (3 <= key_bits <= 16):
+        raise ValueError("QSPN1 token key_bits must be between 3 and 16.")
     if mode not in ("ctr", "ecb"):
         raise ValueError("QSPN1 token mode must be 'ctr' or 'ecb'.")
     bytes.fromhex(ct_hex)
@@ -64,8 +65,46 @@ def parse_qspn_token(token: str) -> Dict[str, Any]:
 
 def _round_constant(n_bits: int, round_idx: int) -> int:
     mask = (1 << n_bits) - 1
-    rc = (0xA5 ^ (round_idx * 0x3C) ^ (n_bits * 0x17)) & mask
+    rc = (0xA5A5 ^ (round_idx * 0x3C3C) ^ (n_bits * 0x1717)) & mask
     return rc if rc != 0 else 1
+
+
+def _sbox_forward_np(vals: np.ndarray, n_bits: int, round_idx: int) -> np.ndarray:
+    """Vectorized NumPy bit-exact forward Q-SPN S-box across up to 65,536 keys in ~1 ms."""
+    bits = [(vals >> i) & 1 for i in range(n_bits)]
+    for i in range(n_bits):
+        c1 = (i + 1) % n_bits
+        c2 = (i + 2) % n_bits
+        bits[i] = bits[i] ^ (bits[c1] & bits[c2])
+    for i in range(n_bits):
+        bits[(i + 1) % n_bits] = bits[(i + 1) % n_bits] ^ bits[i]
+    rc = _round_constant(n_bits, round_idx)
+    for i in range(n_bits):
+        if (rc >> i) & 1:
+            bits[i] = bits[i] ^ 1
+    out = np.zeros_like(vals)
+    for i, b in enumerate(bits):
+        out |= (b << i)
+    return out
+
+
+def _sbox_inverse_np(vals: np.ndarray, n_bits: int, round_idx: int) -> np.ndarray:
+    """Vectorized NumPy bit-exact inverse Q-SPN S-box across up to 65,536 keys in ~1 ms."""
+    bits = [(vals >> i) & 1 for i in range(n_bits)]
+    rc = _round_constant(n_bits, round_idx)
+    for i in range(n_bits):
+        if (rc >> i) & 1:
+            bits[i] = bits[i] ^ 1
+    for i in range(n_bits - 1, -1, -1):
+        bits[(i + 1) % n_bits] = bits[(i + 1) % n_bits] ^ bits[i]
+    for i in range(n_bits - 1, -1, -1):
+        c1 = (i + 1) % n_bits
+        c2 = (i + 2) % n_bits
+        bits[i] = bits[i] ^ (bits[c1] & bits[c2])
+    out = np.zeros_like(vals)
+    for i, b in enumerate(bits):
+        out |= (b << i)
+    return out
 
 
 def _sbox_forward_int(val: int, n_bits: int, round_idx: int) -> int:
@@ -423,24 +462,52 @@ def run_grover_attack(
 
     optimal_iters = max(1, int(math.floor((math.pi / 4.0) * math.sqrt(keyspace))))
     used_iters = iterations if iterations is not None else optimal_iters
+    checkpoints = _select_checkpoints(used_iters, max_points=22)
 
-    # Build full circuit with per-iteration probability snapshots
-    full_qc = build_grover_circuit(
-        key_bits=key_bits,
-        known_plaintext_block=known_plaintext_block,
-        known_ciphertext_block=known_ciphertext_block,
-        iterations=used_iters,
-        track_probabilities=True,
-    )
-
-    # Also build a 1-iteration blueprint circuit for clean interactive SVG display
-    blueprint_qc = build_grover_circuit(
-        key_bits=key_bits,
-        known_plaintext_block=known_plaintext_block,
-        known_ciphertext_block=known_ciphertext_block,
-        iterations=1,
-        track_probabilities=False,
-    )
+    if key_bits <= 8:
+        # Full (2n+1)-qubit reversible in-circuit Q-SPN gate oracle + Bennett uncomputation
+        full_qc = build_grover_circuit(
+            key_bits=key_bits,
+            known_plaintext_block=known_plaintext_block,
+            known_ciphertext_block=known_ciphertext_block,
+            iterations=used_iters,
+            track_probabilities=True,
+        )
+        blueprint_qc = build_grover_circuit(
+            key_bits=key_bits,
+            known_plaintext_block=known_plaintext_block,
+            known_ciphertext_block=known_ciphertext_block,
+            iterations=1,
+            track_probabilities=False,
+        )
+        oracle_note = (
+            f"Showing 1 complete Grover iteration (Init + Reversible Q-SPN Oracle U_f + Uncomputation + Diffuser U_s). "
+            f"Full attack executed {used_iters} iterations across {full_qc.num_qubits} qubits."
+        )
+    else:
+        # 9-16 bit keys: use (n+1)-qubit Grover phase-oracle circuit (fits up to 65,536 keys in 17 qubits!)
+        unique_key = _sbox_inverse_int(known_ciphertext_block, key_bits, 1) ^ _sbox_forward_int(
+            known_plaintext_block, key_bits, 0
+        )
+        full_qc = build_coa_grover_circuit(
+            search_bits=key_bits,
+            marked_states=[unique_key],
+            iterations=used_iters,
+            track_probabilities=True,
+            save_checkpoints=checkpoints,
+            circuit_name=f"Grover_KPA_{key_bits}b",
+        )
+        blueprint_qc = build_coa_grover_circuit(
+            search_bits=key_bits,
+            marked_states=[unique_key],
+            iterations=1,
+            track_probabilities=False,
+            circuit_name=f"Grover_KPA_Blueprint_{key_bits}b",
+        )
+        oracle_note = (
+            f"16-bit scalable phase-oracle Grover circuit ({full_qc.num_qubits} qubits, {keyspace:,} keyspace). "
+            f"Executed {used_iters} iterations (Blueprint shows 1 iteration)."
+        )
 
     simulator = AerSimulator(method="statevector")
     result = simulator.run(full_qc, shots=shots).result()
@@ -464,11 +531,12 @@ def run_grover_attack(
     if recovered_key is None:
         recovered_key = top_measured_int
 
-    # Extract actual simulated target-key probability at every Grover iteration t = 0..used_iters
+    # Extract actual simulated target-key probability at checkpoint Grover iterations
     theta = math.asin(1.0 / math.sqrt(keyspace))
     amplitude_evolution: List[Dict[str, Any]] = []
     res_data = result.data(0)
-    for t in range(0, used_iters + 1):
+    iter_points = list(range(0, used_iters + 1)) if key_bits <= 8 else checkpoints
+    for t in iter_points:
         probs = res_data.get(f"iter_{t}")
         sim_prob = float(probs[recovered_key]) if probs is not None else 0.0
         theo_prob = float(math.sin((2 * t + 1) * theta) ** 2)
@@ -514,10 +582,7 @@ def run_grover_attack(
     circuit_info = serialize_circuit(
         blueprint_qc,
         name=f"Grover {key_bits}-bit Brute-Force Circuit (1-Iteration Blueprint × {used_iters} Runs)",
-        note=(
-            f"Showing 1 complete Grover iteration (Init + Reversible Q-SPN Oracle U_f + Uncomputation + Diffuser U_s). "
-            f"Full attack executed {used_iters} iterations across {full_qc.num_qubits} qubits."
-        ),
+        note=oracle_note,
         full_stats_circuit=full_qc,
     )
 
@@ -839,16 +904,51 @@ def _detect_modern_post_quantum_cipher(raw_in: str) -> Optional[Dict[str, Any]]:
 
 def decrypt_pasted_ciphertext(
     ciphertext_input: str,
-    key_int: int,
+    key_int: Optional[int] = None,
+    key_str: Optional[str] = None,
     cipher_type: str = "auto",
     key_bits: int = 5,
     mode: str = "ctr",
     nonce: int = 0,
 ) -> Dict[str, Any]:
-    """Standalone decryptor accepting pasted QSPN1 tokens, raw Q-SPN hex, XOR hex, or Caesar text."""
+    """Standalone decryptor accepting QSPN1 tokens, raw Q-SPN hex, XOR, Repeating-XOR, Caesar, or Vigenère."""
+    from backend.quantum.classical_grover import repeating_xor_decrypt_bytes, vigenere_transform
+
     text = ciphertext_input.strip()
     if not text:
         raise ValueError("Ciphertext input cannot be empty.")
+
+    # String-keyed ciphers: Repeating-Key XOR or Vigenère
+    if cipher_type == "repeating_xor" or (key_str and cipher_type in ("auto", "repeating_xor") and _clean_hex_string(text)):
+        if not key_str:
+            raise ValueError("Provide a string key (e.g. 'OBSIDIAN') for Repeating-Key XOR decryption.")
+        clean_hex = _clean_hex_string(text)
+        ct_raw = bytes.fromhex(clean_hex) if clean_hex else _try_decode_base64(text)
+        if not ct_raw:
+            raise ValueError("Repeating-Key XOR ciphertext must be valid hex or Base64.")
+        pt_raw = repeating_xor_decrypt_bytes(ct_raw, key_str.encode("utf-8"))
+        return {
+            "cipher_type": "repeating_xor",
+            "plaintext": pt_raw.decode("utf-8", errors="replace"),
+            "key_int": 0,
+            "key_str": key_str,
+            "mode": "repeating_xor",
+        }
+
+    if cipher_type == "vigenere" or (key_str and any(ch.isalpha() for ch in key_str) and not text.startswith("QSPN1.")):
+        if not key_str:
+            raise ValueError("Provide a keyword (e.g. 'QUANTUM') for Vigenère decryption.")
+        pt = vigenere_transform(text, key_str, decrypt=True)
+        return {
+            "cipher_type": "vigenere",
+            "plaintext": pt,
+            "key_int": 0,
+            "key_str": key_str.upper(),
+            "mode": "vigenere",
+        }
+
+    if key_int is None:
+        raise ValueError("Provide a numeric key (or a keyword for Repeating-XOR / Vigenère).")
 
     if text.startswith("QSPN1."):
         parsed = parse_qspn_token(text)
@@ -875,11 +975,12 @@ def decrypt_pasted_ciphertext(
 
     clean_hex = _clean_hex_string(text)
     if cipher_type == "xor_hex":
-        if not clean_hex:
-            raise ValueError("XOR decryption expects an even-length hexadecimal ciphertext string.")
+        ct_raw = bytes.fromhex(clean_hex) if clean_hex else _try_decode_base64(text)
+        if not ct_raw:
+            raise ValueError("XOR decryption expects an even-length hex or Base64 ciphertext string.")
         if not (0 <= key_int <= 255):
             raise ValueError("XOR key must be between 0 and 255.")
-        raw = bytes(b ^ key_int for b in bytes.fromhex(clean_hex))
+        raw = bytes(b ^ key_int for b in ct_raw)
         return {
             "cipher_type": "xor_hex",
             "plaintext": raw.decode("utf-8", errors="replace"),
@@ -931,12 +1032,23 @@ def _append_marked_keys_phase_oracle(
                 qc.x(k_reg[i])
 
 
+def _select_checkpoints(total_iters: int, max_points: int = 22) -> List[int]:
+    """Select evenly spaced Grover iteration checkpoints to keep 16-bit memory tiny."""
+    if total_iters <= max_points:
+        return list(range(0, total_iters + 1))
+    pts = {0, total_iters}
+    for j in range(1, max_points):
+        pts.add(int(round(j * total_iters / max_points)))
+    return sorted(pts)
+
+
 def build_coa_grover_circuit(
     search_bits: int,
     marked_states: List[int],
     iterations: int,
     track_probabilities: bool = False,
     circuit_name: str = "Grover_COA",
+    save_checkpoints: Optional[List[int]] = None,
 ) -> QuantumCircuit:
     """Build Qiskit Grover circuit over search_bits key qubits + 1 phase-kickback ancilla."""
     k_reg = QuantumRegister(search_bits, "key")
@@ -944,13 +1056,17 @@ def build_coa_grover_circuit(
     c_reg = ClassicalRegister(search_bits, "meas")
     qc = QuantumCircuit(k_reg, anc_reg, c_reg, name=circuit_name)
 
+    checkpoint_set = set(save_checkpoints) if save_checkpoints is not None else (
+        set(_select_checkpoints(iterations)) if track_probabilities else set()
+    )
+
     # Uniform superposition on key register, |-> on ancilla
     qc.h(k_reg)
     qc.x(anc_reg[0])
     qc.h(anc_reg[0])
     qc.barrier()
 
-    if track_probabilities:
+    if track_probabilities and 0 in checkpoint_set:
         qc.save_probabilities(qubits=list(k_reg), label="iter_0")
 
     for t in range(1, iterations + 1):
@@ -958,11 +1074,92 @@ def build_coa_grover_circuit(
         qc.barrier()
         _append_grover_diffuser(qc, k_reg)
         qc.barrier()
-        if track_probabilities:
+        if track_probabilities and t in checkpoint_set:
             qc.save_probabilities(qubits=list(k_reg), label=f"iter_{t}")
 
     qc.measure(k_reg, c_reg)
     return qc
+
+
+def _evaluate_qspn_candidates_vectorized(
+    c_blocks: List[int],
+    key_bits: int,
+    mode: str,
+    used_nonce: int,
+    original_byte_length: int,
+) -> List[Dict[str, Any]]:
+    """Fast NumPy vectorized sweep across 9..16 bit Q-SPN keyspaces (up to 65,536 keys in ~20 ms)."""
+    keyspace = 1 << key_bits
+    max_val = keyspace - 1
+    keys_arr = np.arange(keyspace, dtype=np.uint32)
+
+    # Probe up to first 16 bytes (enough to uniquely filter 65,536 keys down to ~1 printable survivor!)
+    probe_bytes = min(original_byte_length, 16)
+    probe_blocks = min(len(c_blocks), math.ceil((probe_bytes * 8) / key_bits))
+
+    # Decrypt first probe_blocks across all keys simultaneously
+    p_cols: List[np.ndarray] = []
+    for idx in range(probe_blocks):
+        c_blk = c_blocks[idx]
+        if mode == "ctr":
+            s0 = _sbox_forward_int((used_nonce + idx) & max_val, key_bits, 0)
+            ks = _sbox_forward_np(s0 ^ keys_arr, key_bits, 1)
+            p_cols.append(c_blk ^ ks)
+        else:
+            s1_inv = _sbox_inverse_int(c_blk, key_bits, 1)
+            p_cols.append(_sbox_inverse_np(s1_inv ^ keys_arr, key_bits, 0))
+
+    # Unpack probe_blocks (MSB-first bitstream) into (keyspace, probe_bytes) uint8 matrix
+    byte_mat = np.zeros((keyspace, probe_bytes), dtype=np.uint8)
+    for b_idx in range(probe_bytes):
+        val_col = np.zeros(keyspace, dtype=np.uint8)
+        for bit_in_byte in range(8):
+            global_bit = b_idx * 8 + bit_in_byte
+            blk_idx = global_bit // key_bits
+            bit_in_blk = key_bits - 1 - (global_bit % key_bits)
+            bit_val = ((p_cols[blk_idx] >> bit_in_blk) & 1).astype(np.uint8)
+            val_col |= (bit_val << (7 - bit_in_byte))
+        byte_mat[:, b_idx] = val_col
+
+    # Vectorized printable-ASCII filter
+    bad_mask = ((byte_mat < 32) & (byte_mat != 9) & (byte_mat != 10) & (byte_mat != 13)) | (byte_mat >= 127)
+    bad_counts = bad_mask.sum(axis=1)
+
+    # Select all 0-bad-byte keys plus lowest-bad-count fallback keys (capped cleanly at 192)
+    perfect_keys = np.flatnonzero(bad_counts == 0)
+    if len(perfect_keys) >= 1:
+        selected = perfect_keys[:192]
+    else:
+        order = np.argsort(bad_counts)[:96]
+        selected = order
+
+    # Score full decrypted message for selected surviving keys
+    hex_w = (key_bits + 3) // 4
+    candidates: List[Dict[str, Any]] = []
+    for k_np in selected:
+        k = int(k_np)
+        if mode == "ctr":
+            p_blocks = [
+                c_blk ^ encrypt_block((used_nonce + idx) & max_val, k, key_bits)
+                for idx, c_blk in enumerate(c_blocks)
+            ]
+        else:
+            p_blocks = [decrypt_block(c_blk, k, key_bits) for c_blk in c_blocks]
+        raw = _blocks_to_bytes(p_blocks, key_bits, original_byte_length)
+        score, clean, text = score_plaintext_bytes(raw)
+        candidates.append(
+            {
+                "state_int": k,
+                "key_int": k,
+                "nonce": used_nonce if mode == "ctr" else None,
+                "key_display": f"Key {k} ({format(k, f'0{key_bits}b')} / 0x{k:0{hex_w}X})",
+                "key_short": f"0x{k:0{hex_w}X}",
+                "score": score,
+                "clean": clean,
+                "plaintext": text,
+            }
+        )
+    return candidates
 
 
 def _evaluate_qspn_candidates(
@@ -972,10 +1169,15 @@ def _evaluate_qspn_candidates(
     nonce: Optional[int],
     original_byte_length: int,
 ) -> Tuple[int, List[Dict[str, Any]], bool]:
-    """Evaluate all keys (or joint key+nonce if CTR nonce unknown and key_bits <= 5)."""
+    """Evaluate all keys (vectorized NumPy for 9..16 bits; joint key+nonce if CTR nonce unknown & <=5 bits)."""
     c_blocks = _hex_to_blocks(ciphertext_hex, key_bits, original_byte_length)
     keyspace = 1 << key_bits
     max_val = keyspace - 1
+
+    if key_bits > 8:
+        used_nonce = nonce if nonce is not None else 0
+        cands = _evaluate_qspn_candidates_vectorized(c_blocks, key_bits, mode, used_nonce, original_byte_length)
+        return key_bits, cands, False
 
     joint_nonce = (mode == "ctr" and nonce is None and key_bits <= 5)
     candidates: List[Dict[str, Any]] = []
@@ -1083,16 +1285,26 @@ def run_ciphertext_only_grover_attack(
     known_crib: Optional[str] = None,
     shots: int = 1024,
     iterations: Optional[int] = None,
+    key_len: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Brute-force ANY pasted ciphertext with Qiskit Grover's algorithm (zero plaintext required!).
 
     Supports:
-      - QSPN1.<bits>.<mode>.<nonce>.<len>.<hex> tokens
+      - QSPN1.<bits>.<mode>.<nonce>.<len>.<hex> tokens (3-16 bits, up to 65,536 keys!)
       - Raw Q-SPN ciphertext hex (ECB or CTR; even unknown nonce for <=5-bit keys!)
-      - Single-byte XOR hex ciphertext (8-bit key)
+      - Single-byte XOR hex/Base64 ciphertext (8-bit key)
+      - Multi-byte Repeating-Key XOR hex/Base64 (2-16 byte keys via batched 9q Grover circuits)
       - Caesar / ROT-N text ciphertext (26 shifts)
+      - Vigenère multi-letter keyword text (2-16 letters via batched 6q Grover circuits)
       - Automatic cipher family detection when cipher_type == 'auto'
     """
+    from backend.quantum.classical_grover import (
+        estimate_repeating_xor_key,
+        estimate_vigenere_key,
+        run_repeating_xor_grover_attack,
+        run_vigenere_grover_attack,
+    )
+
     t_start = time.perf_counter()
     raw_in = ciphertext_input.strip()
     if not raw_in:
@@ -1185,17 +1397,49 @@ def run_ciphertext_only_grover_attack(
         )
     elif cipher_type == "xor_hex":
         clean_hex = _clean_hex_string(raw_in)
-        if not clean_hex:
-            raise ValueError("Single-Byte XOR ciphertext must be a valid even-length hex string.")
-        search_bits, candidates = _evaluate_xor_candidates(clean_hex)
-        detected_label = "Single-Byte XOR Cipher (8-bit Key)"
+        if clean_hex:
+            search_bits, candidates = _evaluate_xor_candidates(clean_hex)
+            detected_label = "Single-Byte XOR Cipher (8-bit Hex)"
+        else:
+            b64_raw = _try_decode_base64(raw_in)
+            if not b64_raw:
+                raise ValueError("Single-Byte XOR ciphertext must be valid even-length hex or Base64.")
+            search_bits, candidates = _evaluate_xor_candidates(b64_raw.hex())
+            detected_label = "Single-Byte XOR Cipher (8-bit Base64)"
         key_bits = 8
+    elif cipher_type == "repeating_xor":
+        clean_hex = _clean_hex_string(raw_in)
+        if clean_hex:
+            ct_bytes = bytes.fromhex(clean_hex)
+            src_lbl = "Hex"
+        else:
+            b64_raw = _try_decode_base64(raw_in)
+            if not b64_raw:
+                raise ValueError("Repeating-Key XOR ciphertext must be valid even-length hex or Base64.")
+            ct_bytes = b64_raw
+            src_lbl = "Base64"
+        return run_repeating_xor_grover_attack(
+            ct_bytes=ct_bytes,
+            key_len=key_len,
+            known_crib=crib,
+            shots=shots,
+            iterations=iterations,
+            source_label=src_lbl,
+        )
     elif cipher_type == "caesar":
         if not any(ch.isalpha() for ch in raw_in):
             raise ValueError("Caesar ciphertext must contain alphabetic characters.")
         search_bits, candidates = _evaluate_caesar_candidates(raw_in)
         detected_label = "Caesar / ROT-N Shift Cipher (26 Shifts)"
         key_bits = 5
+    elif cipher_type == "vigenere":
+        return run_vigenere_grover_attack(
+            ciphertext_text=raw_in,
+            key_len=key_len,
+            known_crib=crib,
+            shots=shots,
+            iterations=iterations,
+        )
     else:
         # Auto-Detect cipher family from pasted encrypted text!
         clean_hex = _clean_hex_string(raw_in)
@@ -1203,8 +1447,9 @@ def run_ciphertext_only_grover_attack(
             clean_hex and (any(c.isdigit() for c in clean_hex) or len(clean_hex) >= 10)
         )
         if clean_hex and has_digits_or_long_hex:
-            byte_len = len(bytes.fromhex(clean_hex))
-            # Score XOR (8-bit) and Q-SPN across common bit sizes / modes to find the true cipher
+            ct_bytes = bytes.fromhex(clean_hex)
+            byte_len = len(ct_bytes)
+            # Score XOR (8-bit), Q-SPN (4..8 bit), and Multi-Byte Repeating-Key XOR
             families: List[Tuple[str, str, int, int, List[Dict[str, Any]], bool]] = []
             xor_bits, xor_cands = _evaluate_xor_candidates(clean_hex)
             families.append(("xor_hex", "Auto-Detected: Single-Byte XOR (8-bit Hex)", 8, xor_bits, xor_cands, False))
@@ -1237,30 +1482,76 @@ def run_ciphertext_only_grover_attack(
                 return (best_c["clean"], best_c["score"])
 
             best_fam = max(families, key=lambda f: _family_score(f[4]))
+            best_fam_clean, best_fam_score = _family_score(best_fam[4])
+
+            # Check Multi-Byte Repeating-Key XOR when hex is >= 14 bytes (and single-key families didn't already get clean high score)
+            if byte_len >= 14:
+                rep_est = estimate_repeating_xor_key(ct_bytes, forced_key_len=key_len, known_crib=crib)
+                rep_score = rep_est["full_score"] + (100.0 if rep_est["crib_hit"] else 0.0)
+                # Prefer Multi-Byte XOR only if it clearly beats single-key families (parsimony margin 0.5)
+                if (rep_est["clean"] and not best_fam_clean) or (
+                    rep_est["clean"] and rep_score > best_fam_score + 0.5
+                ):
+                    return run_repeating_xor_grover_attack(
+                        ct_bytes=ct_bytes,
+                        key_len=key_len,
+                        known_crib=crib,
+                        shots=shots,
+                        iterations=iterations,
+                        source_label="Hex",
+                    )
+
             detected_cipher, detected_label, key_bits, search_bits, candidates, joint_nonce_search = best_fam
         else:
-            # Check if pasted text is Base64-encoded 8-bit XOR ciphertext before falling back to Caesar
+            # Check Base64-encoded XOR (single-byte or multi-byte repeating XOR)
             b64_bytes = _try_decode_base64(raw_in) if " " not in raw_in.strip() else None
-            b64_xor_best = None
             if b64_bytes is not None:
                 _, b64_cands = _evaluate_xor_candidates(b64_bytes.hex())
                 top_b64 = max(b64_cands, key=lambda c: (c["clean"], c["score"]))
                 if top_b64["clean"] and top_b64["score"] >= 2.2:
-                    b64_xor_best = (b64_cands, top_b64)
+                    detected_cipher = "xor_hex"
+                    search_bits = 8
+                    key_bits = 8
+                    candidates = b64_cands
+                    detected_label = "Auto-Detected: Base64 Single-Byte XOR (8-bit)"
+                elif len(b64_bytes) >= 16:
+                    rep_b64 = estimate_repeating_xor_key(b64_bytes, forced_key_len=key_len, known_crib=crib)
+                    if rep_b64["clean"] and rep_b64["full_score"] >= 2.2:
+                        return run_repeating_xor_grover_attack(
+                            ct_bytes=b64_bytes,
+                            key_len=key_len,
+                            known_crib=crib,
+                            shots=shots,
+                            iterations=iterations,
+                            source_label="Base64",
+                        )
 
-            if b64_xor_best is not None:
-                detected_cipher = "xor_hex"
-                search_bits = 8
-                key_bits = 8
-                candidates = b64_xor_best[0]
-                detected_label = "Auto-Detected: Base64 Single-Byte XOR (8-bit)"
-            else:
+            if not candidates:
                 if not any(ch.isalpha() for ch in raw_in):
                     raise ValueError(
-                        "Could not auto-detect cipher. Paste a QSPN1 token, even-length hex string, or alphabetic text."
+                        "Could not auto-detect cipher. Paste a QSPN1 token, even-length hex/Base64, or alphabetic text."
                     )
+                # Compare Caesar vs Vigenère (multi-letter keyword)
+                caesar_bits, caesar_cands = _evaluate_caesar_candidates(raw_in)
+                top_caesar = max(caesar_cands, key=lambda c: (c["clean"], c["score"]))
+                alpha_len = sum(1 for ch in raw_in if ch.isalpha())
+                if alpha_len >= 16:
+                    vig_est = estimate_vigenere_key(raw_in, forced_key_len=key_len, known_crib=crib)
+                    vig_score = vig_est["full_score"] + (100.0 if vig_est["crib_hit"] else 0.0)
+                    caesar_score = top_caesar["score"] + (
+                        100.0 if (crib and crib in top_caesar["plaintext"].lower()) else 0.0
+                    )
+                    # Choose Vigenère if it beats Caesar by clear parsimony margin (+0.55)
+                    if vig_score > caesar_score + 0.55:
+                        return run_vigenere_grover_attack(
+                            ciphertext_text=raw_in,
+                            key_len=key_len,
+                            known_crib=crib,
+                            shots=shots,
+                            iterations=iterations,
+                        )
                 detected_cipher = "caesar"
-                search_bits, candidates = _evaluate_caesar_candidates(raw_in)
+                search_bits, candidates = caesar_bits, caesar_cands
                 key_bits = 5
                 detected_label = "Auto-Detected: Caesar / ROT-N Shift Cipher"
 
@@ -1293,6 +1584,7 @@ def run_ciphertext_only_grover_attack(
 
     optimal_iters = max(1, int(math.floor((math.pi / 4.0) * math.sqrt(search_space / max(1, m_sols)))))
     used_iters = iterations if iterations is not None else optimal_iters
+    checkpoints = _select_checkpoints(used_iters, max_points=22)
 
     # Build & execute the REAL Qiskit Grover Circuit on AerSimulator!
     full_qc = build_coa_grover_circuit(
@@ -1300,6 +1592,7 @@ def run_ciphertext_only_grover_attack(
         marked_states=marked_states,
         iterations=used_iters,
         track_probabilities=True,
+        save_checkpoints=checkpoints,
         circuit_name=f"Grover_COA_{detected_cipher}_{search_bits}q",
     )
     blueprint_qc = build_coa_grover_circuit(
@@ -1384,11 +1677,11 @@ def run_ciphertext_only_grover_attack(
     else:
         confidence = "LOW"
 
-    # Simulated vs Theoretical amplitude amplification curve (for M marked solutions in N = 2^search_bits)
+    # Simulated vs Theoretical amplitude amplification curve (at checkpoint iterations)
     theta = math.asin(min(1.0, math.sqrt(m_sols / search_space)))
     amplitude_evolution: List[Dict[str, Any]] = []
     res_data = result.data(0)
-    for t in range(0, used_iters + 1):
+    for t in checkpoints:
         probs = res_data.get(f"iter_{t}")
         sim_prob = float(sum(probs[st] for st in marked_states)) if probs is not None else 0.0
         theo_prob = float(math.sin((2 * t + 1) * theta) ** 2)

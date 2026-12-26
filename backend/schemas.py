@@ -34,56 +34,59 @@ class CircuitRepresentation(BaseModel):
 
 class SymmetricEncryptRequest(BaseModel):
     plaintext: str = Field(..., min_length=1, max_length=2000)
-    key_bits: int = Field(4, ge=3, le=8, description="Key length in bits (3-8 for real-time quantum simulation)")
-    key_int: Optional[int] = Field(None, ge=0, description="Optional integer key in [0, 2^key_bits - 1]")
+    key_bits: int = Field(5, ge=3, le=16, description="Key length in bits (3-16 for real-time quantum simulation)")
+    key_int: Optional[int] = Field(None, ge=0, le=65535, description="Optional integer key in [0, 2^key_bits - 1]")
     mode: str = Field("ctr", pattern="^(ecb|ctr)$")
 
 
 class SymmetricDecryptRequest(BaseModel):
     ciphertext_hex: str = Field(..., min_length=2)
-    key_bits: int = Field(4, ge=3, le=8)
-    key_int: int = Field(..., ge=0)
+    key_bits: int = Field(5, ge=3, le=16)
+    key_int: int = Field(..., ge=0, le=65535)
     nonce: int = Field(0, ge=0)
     mode: str = Field("ctr", pattern="^(ecb|ctr)$")
     original_byte_length: int = Field(..., ge=1)
 
 
 class GroverAttackRequest(BaseModel):
-    key_bits: int = Field(4, ge=3, le=8)
-    known_plaintext_block: int = Field(..., ge=0)
-    known_ciphertext_block: int = Field(..., ge=0)
+    key_bits: int = Field(5, ge=3, le=16)
+    known_plaintext_block: int = Field(..., ge=0, le=65535)
+    known_ciphertext_block: int = Field(..., ge=0, le=65535)
     ciphertext_hex: Optional[str] = None
     nonce: int = Field(0, ge=0)
     mode: str = Field("ctr", pattern="^(ecb|ctr)$")
     original_byte_length: Optional[int] = None
     shots: int = Field(1024, ge=64, le=8192)
-    iterations: Optional[int] = Field(None, ge=1, le=30, description="Custom Grover iterations (defaults to optimal)")
+    iterations: Optional[int] = Field(None, ge=1, le=250, description="Custom Grover iterations (defaults to optimal)")
 
 
 class GroverBruteforceRequest(BaseModel):
     ciphertext_input: str = Field(..., min_length=2, max_length=8000)
-    cipher_type: str = Field("auto", pattern="^(auto|qspn|xor_hex|caesar)$")
-    key_bits: int = Field(5, ge=3, le=8)
+    cipher_type: str = Field("auto", pattern="^(auto|qspn|xor_hex|repeating_xor|caesar|vigenere)$")
+    key_bits: int = Field(5, ge=3, le=16)
     mode: str = Field("ctr", pattern="^(ecb|ctr)$")
     nonce: Optional[int] = Field(None, ge=0)
     known_crib: Optional[str] = Field(None, max_length=128)
+    key_len: Optional[int] = Field(None, ge=2, le=16)
     shots: int = Field(1024, ge=64, le=8192)
-    iterations: Optional[int] = Field(None, ge=1, le=40)
+    iterations: Optional[int] = Field(None, ge=1, le=250)
 
 
 class StandaloneDecryptRequest(BaseModel):
     ciphertext_input: str = Field(..., min_length=1, max_length=8000)
-    key_int: int = Field(..., ge=0, le=255)
-    cipher_type: str = Field("auto", pattern="^(auto|qspn|xor_hex|caesar)$")
-    key_bits: int = Field(5, ge=3, le=8)
+    key_int: Optional[int] = Field(None, ge=0, le=65535)
+    key_str: Optional[str] = Field(None, max_length=64)
+    cipher_type: str = Field("auto", pattern="^(auto|qspn|xor_hex|repeating_xor|caesar|vigenere)$")
+    key_bits: int = Field(5, ge=3, le=16)
     mode: str = Field("ctr", pattern="^(ecb|ctr)$")
     nonce: int = Field(0, ge=0)
 
 
 class ClassicEncryptRequest(BaseModel):
     plaintext: str = Field(..., min_length=1, max_length=2000)
-    cipher: str = Field(..., pattern="^(xor_hex|caesar)$")
+    cipher: str = Field(..., pattern="^(xor_hex|repeating_xor|caesar|vigenere)$")
     key_int: Optional[int] = Field(None, ge=0, le=255)
+    key_str: Optional[str] = Field(None, max_length=64)
 
 
 # --- Module 2: BB84 Quantum Key Distribution + OTP ---
