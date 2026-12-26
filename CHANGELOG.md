@@ -2,6 +2,22 @@
 
 All notable upgrades and changes to **OBSIDIAN** are documented in this file.
 
+## [v2.4.2] — Short-Text Near-Unicity Vigenère LM & Targeted Pair Repair
+
+### Added & Improved
+- **General English Language Model (`backend/quantum/english_lm.py`)**:
+  - Zero-dependency statistical English scorer combining closed 1- and 2-letter word sets, universal English onset/coda phonotactic rules, ~900 core English trigrams, and high-frequency English lexicon + morphology.
+- **Short-Text Vigenère Quantum Cracker (`backend/quantum/classical_grover.py`)**:
+  - Replaced quadratic chi-squared column ranking (which blew up on rare legitimate letters like `q`, `x`, `z` in 4-letter columns) with smoothed unigram log-likelihood.
+  - Added column-depth-weighted Friedman IC scoring + BIC-style sparse-column degrees-of-freedom regularization to eliminate short-text overfitting (`klen=16` over `klen=13`).
+  - Added 2-pass 2D adjacent-pair coordinate descent on top-6 candidate lengths plus unknown-word-targeted exact $\mathbb{Z}_{26} \times \mathbb{Z}_{26}$ pair repair on the top candidate length.
+- **False-Positive Plaintext Guard (`backend/quantum/multilayer_peeler.py`)**:
+  - Integrated `score_english_language_model` into final plaintext verification so bigram-overfit gibberish is rejected instead of triggering false-positive success banners.
+- **Regression Test (`tests/test_qnn_multilayer.py`)**:
+  - Verified 100% exact 5-layer recovery even on the short 54-letter 13-letter-key **OBSIDIAN BOSS** ciphertext (`Base64 → XOR(0x04) → RepXOR("#9$k!7@") → Q-SPN(12b, Key 3893) → Vigenère("QXZJVWKPBMYFH")` → `"Shadow protocol active: transfer quantum keys to Obsidian Vault 7."`, **37/37 tests passing**).
+
+---
+
 ## [v2.4.1] — QNN Evaluation, Hardening & Multi-Layer Adversarial Mastery
 
 ### Improved

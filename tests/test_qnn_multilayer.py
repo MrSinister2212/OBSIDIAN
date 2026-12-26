@@ -219,3 +219,20 @@ def test_hardened_v241_adversarial_stacks_and_obsidian_boss():
     assert r_boss["success"] is True
     assert r_boss["layers_peeled"] == 5
     assert r_boss["final_plaintext"] == pt
+
+    # 5. Short-text (54-letter) 5-Layer OBSIDIAN BOSS (13-letter random key near unicity distance!)
+    short_boss_pt = "Shadow protocol active: transfer quantum keys to Obsidian Vault 7."
+    enc_short_boss = encrypt_multilayer(
+        short_boss_pt,
+        [
+            {"type": "vigenere", "key": "QXZJVWKPBMYFH"},
+            {"type": "qspn", "key_bits": 12, "key": 3893},
+            {"type": "xor_repeating", "key": "#9$k!7@"},
+            {"type": "xor_single", "key": "0x04"},
+            {"type": "base64"},
+        ],
+    )
+    r_sb = run_qnn_multilayer_crack(enc_short_boss["final_ciphertext"], max_layers=6, shots=256)
+    assert r_sb["success"] is True
+    assert r_sb["layers_peeled"] == 5
+    assert r_sb["final_plaintext"] == short_boss_pt

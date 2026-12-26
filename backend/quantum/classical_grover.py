@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from qiskit_aer import AerSimulator
 
 from backend.quantum.circuit_utils import serialize_circuit
+from backend.quantum.english_lm import score_english_language_model
 from backend.quantum.symmetric_grover import (
     _COMMON_PUNCT,
     _ENGLISH_FREQ,
@@ -511,7 +512,7 @@ _VIG_IMPOSSIBLE_BIGRAMS = {
 
 
 def _score_vigenere_english(text: str) -> float:
-    """Combined readability + rich continuous English bigram + word-boundary scoring for Vigenère."""
+    """Combined readability + English bigrams + trigram/phonotactic/lexicon LM scoring for Vigenère."""
     base_sc, _, _ = score_plaintext_bytes(text.encode("utf-8"))
     low = text.lower()
     words = [w for w in "".join(ch if ch.isalpha() else " " for ch in low).split() if w]
@@ -526,14 +527,55 @@ def _score_vigenere_english(text: str) -> float:
                 bg_total += _VIG_BIGRAM_WEIGHTS[bg]
             elif bg in _VIG_IMPOSSIBLE_BIGRAMS:
                 bad_bg += 1
-        # Penalize 3+ letter words with zero vowels (strong signal against garbled words like 'orag' vs 'crpt')
-        if len(w) >= 3 and not any(ch in "aeiouy" for ch in w):
-            bg_total -= 2.5
     if bg_cnt > 0:
         bg_norm = (bg_total - 2.8 * bad_bg) / bg_cnt
     else:
         bg_norm = 0.0
-    return base_sc + 1.85 * bg_norm
+    lm_sc, _ = score_english_language_model(text)
+    return base_sc + 1.45 * bg_norm + 1.45 * lm_sc
+
+
+def _col_log_likelihood_shift(col_lower: str, shift: int) -> float:
+    """Smoothed English unigram log-likelihood for a column shift (robust to rare letters q/x/z)."""
+    ll = 0.0
+    for ch in col_lower:
+        dec_ch = chr(((ord(ch) - 97 - shift) % 26) + 97)
+        ll += math.log(_ENGLISH_FREQ[dec_ch] + 0.004)
+    return ll
+
+
+def _unknown_word_pair_counts(ciphertext_text: str, dec_text: str, klen: int) -> List[Tuple[int, int]]:
+    """Return adjacent key pairs (pos, (pos+1)%klen) ranked by how many unrecognized words they touch."""
+    from backend.quantum.english_lm import is_known_english_word
+
+    pair_hits: Dict[Tuple[int, int], int] = {}
+    alpha_idx = 0
+    cur_word_chars: List[str] = []
+    cur_word_pos: List[int] = []
+
+    def flush() -> None:
+        if cur_word_chars:
+            w = "".join(cur_word_chars).lower()
+            if len(w) >= 2 and not is_known_english_word(w):
+                seen_in_word = set()
+                for i in range(len(cur_word_pos) - 1):
+                    p_a = cur_word_pos[i]
+                    p_b = cur_word_pos[i + 1]
+                    if p_b == (p_a + 1) % klen and (p_a, p_b) not in seen_in_word:
+                        seen_in_word.add((p_a, p_b))
+                        pair_hits[(p_a, p_b)] = pair_hits.get((p_a, p_b), 0) + 1
+            cur_word_chars.clear()
+            cur_word_pos.clear()
+
+    for ch_ct, ch_dec in zip(ciphertext_text, dec_text):
+        if ch_ct.isalpha():
+            cur_word_chars.append(ch_dec)
+            cur_word_pos.append(alpha_idx % klen)
+            alpha_idx += 1
+        else:
+            flush()
+    flush()
+    return [pair for pair, _cnt in sorted(pair_hits.items(), key=lambda kv: (-kv[1], kv[0]))]
 
 
 def estimate_vigenere_key(
@@ -542,7 +584,7 @@ def estimate_vigenere_key(
     known_crib: Optional[str] = None,
     max_key_len: int = 16,
 ) -> Dict[str, Any]:
-    """Estimate Vigenère keyword length via Friedman IC + Chi-Squared + 1D/2D bigram coordinate descent."""
+    """Estimate Vigenère keyword length via Friedman IC + Log-Likelihood + 1D/2D LM coordinate descent."""
     letters_lower = "".join(ch.lower() for ch in ciphertext_text if ch.isalpha())
     n = len(letters_lower)
     if n < 10:
@@ -561,10 +603,19 @@ def estimate_vigenere_key(
     crib = known_crib.strip().lower() if known_crib and known_crib.strip() else None
     evals: List[Dict[str, Any]] = []
 
+    def _compute_rank(rich_sc: float, mean_ic: float, klen: int, crib_hit: bool) -> float:
+        # Weight Friedman IC bonus by column depth so tiny 3-letter columns don't inject noise!
+        col_depth = n / klen
+        ic_conf = min(1.0, max(0.0, (col_depth - 3.8) / 4.2))
+        ic_bonus = 8.0 * ic_conf * max(0.0, mean_ic - 0.042)
+        # BIC-style degrees-of-freedom parsimony penalty against short-text overfitting
+        sparse_dof = 0.22 * max(0.0, klen - (n / 5.5))
+        return round(rich_sc + ic_bonus - 0.08 * klen - sparse_dof + (100.0 if crib_hit else 0.0), 4)
+
     for klen in candidate_lens:
         cols = [letters_lower[i::klen] for i in range(klen)]
         mean_ic = sum(_index_of_coincidence(c) for c in cols) / klen
-        col_ranked = [sorted(range(26), key=lambda s: _chi_squared_shift(col, s))[:6] for col in cols]
+        col_ranked = [sorted(range(26), key=lambda s: _col_log_likelihood_shift(col, s), reverse=True)[:10] for col in cols]
         shifts = [r[0] for r in col_ranked]
 
         # 2-pass 1D coordinate-descent refinement over all 26 shifts per position
@@ -595,9 +646,6 @@ def estimate_vigenere_key(
         rich_score = _score_vigenere_english(dec_text)
         crib_hit = bool(crib and crib in dec_text.lower())
 
-        # Combine rich English readability score + IC closeness to English (0.0667) - parsimony penalty
-        ic_bonus = 8.0 * max(0.0, mean_ic - 0.042)
-        rank_score = rich_score + ic_bonus - 0.07 * klen + (100.0 if crib_hit else 0.0)
         evals.append(
             {
                 "key_len": klen,
@@ -607,64 +655,74 @@ def estimate_vigenere_key(
                 "keyword": keyword,
                 "full_score": full_score,
                 "rich_score": rich_score,
-                "rank_score": round(rank_score, 4),
+                "rank_score": _compute_rank(rich_score, mean_ic, klen, crib_hit),
                 "clean": full_clean,
                 "crib_hit": crib_hit,
                 "plaintext": dec_text,
             }
         )
 
-    # 2D adjacent-pair coordinate-descent polish on top-3 candidate lengths to escape pairwise local minima!
-    top_candidates = sorted(evals, key=lambda e: (e["crib_hit"], e["rank_score"]), reverse=True)[:3]
-    for cand in top_candidates:
+    # 2-pass 2D adjacent-pair coordinate-descent polish on top-6 candidate lengths
+    top_candidates = sorted(evals, key=lambda e: (e["crib_hit"], e["rank_score"]), reverse=True)[:6]
+    for rank_i, cand in enumerate(top_candidates):
         klen = cand["key_len"]
         shifts = list(cand["shifts"])
         col_ranked = cand["col_ranked"]
         kw_cur = "".join(chr(65 + s) for s in shifts)
-        best_sc = _score_vigenere_english(vigenere_transform(ciphertext_text, kw_cur, decrypt=True))
+        dec_cur = vigenere_transform(ciphertext_text, kw_cur, decrypt=True)
+        best_sc = _score_vigenere_english(dec_cur)
 
         improved_any = False
-        for pos in range(klen):
-            nxt = (pos + 1) % klen
-            pool_a = list(dict.fromkeys([shifts[pos]] + col_ranked[pos][:5]))
-            pool_b = list(dict.fromkeys([shifts[nxt]] + col_ranked[nxt][:5]))
-            best_pair = (shifts[pos], shifts[nxt])
-            for sa in pool_a:
-                for sb in pool_b:
-                    if sa == shifts[pos] and sb == shifts[nxt]:
-                        continue
-                    trial = list(shifts)
-                    trial[pos] = sa
-                    trial[nxt] = sb
-                    kw_t = "".join(chr(65 + s) for s in trial)
-                    t_sc = _score_vigenere_english(vigenere_transform(ciphertext_text, kw_t, decrypt=True))
-                    if t_sc > best_sc + 1e-6:
-                        best_sc = t_sc
-                        best_pair = (sa, sb)
-                        improved_any = True
-            shifts[pos], shifts[nxt] = best_pair
+        for _pair_pass in range(2):
+            pass_improved = False
+            for pos in range(klen):
+                nxt = (pos + 1) % klen
+                pool_a = list(dict.fromkeys([shifts[pos]] + col_ranked[pos][:6]))
+                pool_b = list(dict.fromkeys([shifts[nxt]] + col_ranked[nxt][:6]))
+                best_pair = (shifts[pos], shifts[nxt])
+                for sa in pool_a:
+                    for sb in pool_b:
+                        if sa == shifts[pos] and sb == shifts[nxt]:
+                            continue
+                        trial = list(shifts)
+                        trial[pos] = sa
+                        trial[nxt] = sb
+                        kw_t = "".join(chr(65 + s) for s in trial)
+                        t_sc = _score_vigenere_english(vigenere_transform(ciphertext_text, kw_t, decrypt=True))
+                        if t_sc > best_sc + 1e-6:
+                            best_sc = t_sc
+                            best_pair = (sa, sb)
+                            improved_any = True
+                            pass_improved = True
+                shifts[pos], shifts[nxt] = best_pair
+            if not pass_improved:
+                break
 
         if improved_any:
             # Final 1D sweep over all 26 shifts after breaking pairwise minima
-            for pos in range(klen):
-                best_local_s = shifts[pos]
-                for cand_s in range(26):
-                    if cand_s == shifts[pos]:
-                        continue
-                    trial = list(shifts)
-                    trial[pos] = cand_s
-                    kw_t = "".join(chr(65 + s) for s in trial)
-                    t_sc = _score_vigenere_english(vigenere_transform(ciphertext_text, kw_t, decrypt=True))
-                    if t_sc > best_sc + 1e-6:
-                        best_sc = t_sc
-                        best_local_s = cand_s
-                shifts[pos] = best_local_s
+            for _fpass in range(2):
+                f_changed = False
+                for pos in range(klen):
+                    best_local_s = shifts[pos]
+                    for cand_s in range(26):
+                        if cand_s == shifts[pos]:
+                            continue
+                        trial = list(shifts)
+                        trial[pos] = cand_s
+                        kw_t = "".join(chr(65 + s) for s in trial)
+                        t_sc = _score_vigenere_english(vigenere_transform(ciphertext_text, kw_t, decrypt=True))
+                        if t_sc > best_sc + 1e-6:
+                            best_sc = t_sc
+                            best_local_s = cand_s
+                            f_changed = True
+                    shifts[pos] = best_local_s
+                if not f_changed:
+                    break
 
             keyword = "".join(chr(65 + s) for s in shifts)
             dec_text = vigenere_transform(ciphertext_text, keyword, decrypt=True)
             full_score, full_clean, _ = score_plaintext_bytes(dec_text.encode("utf-8"))
             crib_hit = bool(crib and crib in dec_text.lower())
-            ic_bonus = 8.0 * max(0.0, cand["mean_ic"] - 0.042)
             cand["shifts"] = shifts
             cand["keyword"] = keyword
             cand["plaintext"] = dec_text
@@ -672,9 +730,60 @@ def estimate_vigenere_key(
             cand["rich_score"] = best_sc
             cand["clean"] = full_clean
             cand["crib_hit"] = crib_hit
-            cand["rank_score"] = round(best_sc + ic_bonus - 0.07 * klen + (100.0 if crib_hit else 0.0), 4)
+            cand["rank_score"] = _compute_rank(best_sc, cand["mean_ic"], klen, crib_hit)
 
     best = max(evals, key=lambda e: (e["crib_hit"], e["rank_score"]))
+
+    # Final targeted exact Z_26 x Z_26 pair repair on the winning candidate ONLY if partially English with stuck words!
+    if n <= 160:
+        klen_b = best["key_len"]
+        _, best_diag = score_english_language_model(best["plaintext"])
+        if 0.25 <= best_diag["known_ratio"] < 0.99:
+            target_pairs = _unknown_word_pair_counts(ciphertext_text, best["plaintext"], klen_b)[:4]
+            if target_pairs:
+                shifts_b = list(best["shifts"])
+                col_ranked_b = best["col_ranked"]
+                best_sc_b = best["rich_score"]
+                repaired = False
+                for pos, nxt in target_pairs:
+                    pool_a = list(dict.fromkeys([shifts_b[pos]] + col_ranked_b[pos] + list(range(26))))
+                    pool_b = list(dict.fromkeys([shifts_b[nxt]] + col_ranked_b[nxt] + list(range(26))))
+                    best_pair = (shifts_b[pos], shifts_b[nxt])
+                    for sa in pool_a:
+                        for sb in pool_b:
+                            if sa == shifts_b[pos] and sb == shifts_b[nxt]:
+                                continue
+                            trial = list(shifts_b)
+                            trial[pos] = sa
+                            trial[nxt] = sb
+                            kw_t = "".join(chr(65 + s) for s in trial)
+                            t_sc = _score_vigenere_english(vigenere_transform(ciphertext_text, kw_t, decrypt=True))
+                            if t_sc > best_sc_b + 1e-6:
+                                best_sc_b = t_sc
+                                best_pair = (sa, sb)
+                                repaired = True
+                    shifts_b[pos], shifts_b[nxt] = best_pair
+                if repaired:
+                    # One quick 1D polish pass after pair repair
+                    for pos in range(klen_b):
+                        best_local_s = shifts_b[pos]
+                        for cand_s in range(26):
+                            if cand_s == shifts_b[pos]:
+                                continue
+                            trial = list(shifts_b)
+                            trial[pos] = cand_s
+                            kw_t = "".join(chr(65 + s) for s in trial)
+                            t_sc = _score_vigenere_english(vigenere_transform(ciphertext_text, kw_t, decrypt=True))
+                            if t_sc > best_sc_b + 1e-6:
+                                best_sc_b = t_sc
+                                best_local_s = cand_s
+                        shifts_b[pos] = best_local_s
+                    best["shifts"] = shifts_b
+                    best["keyword"] = "".join(chr(65 + s) for s in shifts_b)
+                    best["plaintext"] = vigenere_transform(ciphertext_text, best["keyword"], decrypt=True)
+                    best["full_score"], best["clean"], _ = score_plaintext_bytes(best["plaintext"].encode("utf-8"))
+                    best["rich_score"] = best_sc_b
+                    best["rank_score"] = _compute_rank(best_sc_b, best["mean_ic"], klen_b, best["crib_hit"])
     shifts = best["shifts"]
     if forced_key_len is None:
         reduced = _minimal_period(shifts)

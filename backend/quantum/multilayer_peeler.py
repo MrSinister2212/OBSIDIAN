@@ -28,6 +28,7 @@ from backend.quantum.classical_grover import (
     run_vigenere_grover_attack,
     vigenere_transform,
 )
+from backend.quantum.english_lm import score_english_language_model
 from backend.quantum.qnn_classifier import (
     QNN_CLASS_LABELS,
     _CODE_TEXT_PUNCT,
@@ -892,8 +893,10 @@ def run_qnn_multilayer_crack(
 
     final_qnn = classify_with_qnn(current, include_circuit=True)
     final_score, final_clean, _ = score_plaintext_bytes(current.encode("utf-8"))
+    final_lm_score, _ = score_english_language_model(current)
     reached_plaintext = bool(
         final_clean
+        and final_lm_score >= 1.5
         and (
             final_score >= 2.5
             or (
