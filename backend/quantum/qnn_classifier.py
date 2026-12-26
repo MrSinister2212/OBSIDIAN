@@ -72,7 +72,7 @@ QNN_CLASS_LABELS: Dict[str, str] = {
 FEATURE_NAMES: List[str] = [
     "Shannon Entropy",
     "Index of Coincidence",
-    "Readability / Bigrams",
+    "Readability / XOR Linearity",
     "Hex / Block Format",
     "Base64 / Wrapper Signature",
     "Polyalphabetic Periodicity",
@@ -137,6 +137,137 @@ def _byte_ic(data: bytes) -> float:
     return sum(c * (c - 1) for c in counts.values()) / (n * (n - 1))
 
 
+_QSPN_TOKEN_RE = re.compile(r"^QSPN1\.\d+\.(ctr|ecb)\.\d+\.\d+\.[0-9a-fA-F]+$")
+_PURE_HEX_RE = re.compile(r"^[0-9a-fA-F]+$")
+_STRICT_B64_RE = re.compile(r"^[A-Za-z0-9+/]+={0,2}$")
+_CLEAN_TEXT_PUNCT = set(" \n\r\t.,!?'-:;()/\"")
+_CODE_TEXT_PUNCT = set(" \n\r\t.,!?'-:;()/\"_=|+#@[]")
+
+
+def _classify_decoded_payload_structure(raw: bytes) -> Tuple[str, float]:
+    """Classify whether decoded bytes match a genuine unencrypted inner cipher/plaintext structure.
+
+    Returns (kind, quality_score):
+      - 'qspn_token'   -> 0.99  (exact QSPN1.<bits>.<mode>... header)
+      - 'pure_hex'     -> 0.96  (strict even-length [0-9a-fA-F]+)
+      - 'clean_alpha'  -> 0.92..0.98 (readable English or zero-weird-char Caesar/Vigenère)
+      - 'strict_b64'   -> 0.90  (strict Base64 wrapper without XOR-artifact punctuation)
+      - 'clean_code'   -> 0.85  (printable technical/telemetry string with normal spaces)
+      - 'none'         -> 0.0
+    """
+    if not raw or len(raw) < 4:
+        return ("none", 0.0)
+    try:
+        text = raw.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return ("none", 0.0)
+
+    if any((ord(c) < 32 and c not in "\n\r\t") or ord(c) == 127 or (0x80 <= ord(c) <= 0x9F) for c in text):
+        return ("none", 0.0)
+
+    stripped = text.strip()
+    if not stripped:
+        return ("none", 0.0)
+
+    # 1. Exact QSPN1 public token
+    if _QSPN_TOKEN_RE.match(stripped):
+        return ("qspn_token", 0.99)
+
+    # 2. Pure even-length hex string (e.g. Hex(XOR_hex) or XOR(inner_hex))
+    if len(stripped) >= 8 and len(stripped) % 2 == 0 and " " not in stripped and _PURE_HEX_RE.match(stripped):
+        if any(c.isdigit() for c in stripped) or len(stripped) >= 12:
+            return ("pure_hex", 0.96)
+
+    # 3. Clean alphabetic text (Plaintext, Caesar, or Vigenère) — ZERO weird XOR-artifact symbols!
+    n = len(text)
+    alpha_cnt = sum(1 for c in text if c.isalpha())
+    space_cnt = text.count(" ")
+    punct_cnt = sum(1 for c in text if c in _CLEAN_TEXT_PUNCT)
+    weird_cnt = sum(1 for c in text if not (c.isalnum() or c in _CLEAN_TEXT_PUNCT))
+    if weird_cnt == 0 and alpha_cnt >= 6 and (alpha_cnt + punct_cnt) / n >= 0.88:
+        eng_score, eng_clean, _ = score_plaintext_bytes(raw)
+        if eng_clean and eng_score >= 2.2:
+            return ("clean_alpha", 0.98)
+        if 0.06 <= (space_cnt / n) <= 0.30:
+            return ("clean_alpha", 0.94)
+
+    # 4. Strict Base64 wrapper (no spaces, legal charset, valid decode, not random punctuation)
+    if len(stripped) >= 16 and " " not in stripped and _STRICT_B64_RE.match(stripped):
+        if len(stripped) % 4 == 0 or stripped.endswith("="):
+            b64_inner = _try_decode_base64(stripped)
+            if b64_inner is not None and len(b64_inner) >= 8:
+                # Reject pure-lowercase/pure-alpha single words masquerading as Base64
+                has_b64_mix = (
+                    stripped.endswith("=")
+                    or "+" in stripped
+                    or "/" in stripped
+                    or (any(c.isupper() for c in stripped) and any(c.islower() for c in stripped) and any(c.isdigit() for c in stripped))
+                )
+                if has_b64_mix:
+                    return ("strict_b64", 0.90)
+
+    # 5. Clean structured code / telemetry text (e.g. AUTH_TOKEN=8F4C | NODE=0x44B9)
+    code_weird = sum(1 for c in text if not (c.isalnum() or c in _CODE_TEXT_PUNCT))
+    if code_weird == 0 and space_cnt >= 2 and alpha_cnt >= 8 and (space_cnt / n) >= 0.04:
+        # Must NOT have excessive single-symbol noise (like '%' or '#' replacing every space in low-key XOR)
+        sym_cnt = sum(1 for c in text if not (c.isalnum() or c == " "))
+        if sym_cnt / n <= 0.25:
+            return ("clean_code", 0.85)
+
+    return ("none", 0.0)
+
+
+def _single_byte_xor_solvability(eff_bytes: bytes) -> Tuple[float, str]:
+    """Fast vectorized check (k = 1..255) whether a single-byte XOR key unlocks a valid inner layer.
+
+    Distinguishes:
+      - Single-Byte XOR (including stealth low keys 0x01..0x1F) -> returns (0.85..0.99, kind)
+      - Nonlinear Q-SPN ECB/CTR raw hex & Repeating-Key XOR     -> returns (0.02, 'none')
+    """
+    if len(eff_bytes) < 4:
+        return (0.02, "none")
+
+    probe = np.frombuffer(eff_bytes[:128], dtype=np.uint8)
+    keys = np.arange(1, 256, dtype=np.uint8)[:, None]
+    xored = probe[None, :] ^ keys  # shape (255, L)
+
+    # Vectorized printable-ASCII filter
+    bad = ((xored < 32) & (xored != 9) & (xored != 10) & (xored != 13)) | (xored >= 127)
+    valid_keys = np.flatnonzero(~bad.any(axis=1)) + 1  # key values in 1..255
+    if len(valid_keys) == 0:
+        return (0.02, "none")
+
+    best_q = 0.02
+    best_kind = "none"
+    for k_np in valid_keys:
+        k = int(k_np)
+        cand = bytes(b ^ k for b in eff_bytes)
+        kind, q = _classify_decoded_payload_structure(cand)
+        if q > best_q:
+            best_q = q
+            best_kind = kind
+            if best_q >= 0.98:
+                break
+    return (best_q, best_kind)
+
+
+def is_valid_unencrypted_hex_payload(eff_bytes: bytes) -> bool:
+    """Return True ONLY if raw bytes from a hex string are a genuine unencrypted inner payload.
+
+    Prevents stealth low-key XOR (0x01..0x1F) from spoofing a UTF-8 Hex encoding wrapper!
+    """
+    kind, q = _classify_decoded_payload_structure(eff_bytes)
+    if kind == "none":
+        return False
+    # Extra guard: if k=0 only looks like strict_b64 or clean_code, verify no non-zero XOR key
+    # unlocks an even strictly stronger structure (like QSPN1. or pure lowercase hex!)
+    if kind in ("strict_b64", "clean_code"):
+        xor_q, xor_kind = _single_byte_xor_solvability(eff_bytes)
+        if xor_kind in ("qspn_token", "pure_hex") or xor_q > q + 0.06:
+            return False
+    return True
+
+
 def extract_crypto_features(text_input: str) -> Tuple[np.ndarray, Dict[str, float]]:
     """Extract 6 normalized cryptographic features in [0, 1] for 6-qubit QNN encoding."""
     raw_in = text_input.strip()
@@ -185,18 +316,20 @@ def extract_crypto_features(text_input: str) -> Tuple[np.ndarray, Dict[str, floa
         ic_val = _index_of_coincidence(alpha) if len(alpha) >= 4 else _byte_ic(eff_bytes)
         f1_ic = min(1.0, max(0.0, ic_val / 0.085))
 
-    # Feature 2: English Readability & Bigram Naturalness
-    if is_qspn_token or has_hex_structure:
-        raw_score, is_clean, _ = score_plaintext_bytes(eff_bytes)
-        # If hex decodes directly to readable ASCII text (Hex encoding wrapper!), track separately in f4
-        hex_is_ascii_wrapper = bool(
-            has_hex_structure
-            and not is_qspn_token
-            and is_clean
-            and len(eff_bytes) >= 4
-            and all(32 <= b <= 126 or b in (9, 10, 13) for b in eff_bytes)
-        )
-        f2_readability = 0.05
+    # Feature 2: English Readability (for text) OR Single-Byte Linear XOR Solvability (for hex/block!)
+    if is_qspn_token:
+        hex_is_ascii_wrapper = False
+        f2_readability = 0.02
+    elif has_hex_structure:
+        hex_is_ascii_wrapper = is_valid_unencrypted_hex_payload(eff_bytes)
+        if hex_is_ascii_wrapper:
+            f2_readability = 0.05
+        else:
+            # Qubit 2 acts as Linear vs. Nonlinear Block-Cipher Discriminator!
+            # Fires HIGH (~0.85..0.99) for single-byte XOR (even stealth keys 0x01..0x1F!),
+            # stays LOW (0.02) for Raw Q-SPN ECB/CTR & Repeating-Key XOR!
+            xor_solv, _ = _single_byte_xor_solvability(eff_bytes)
+            f2_readability = xor_solv
     else:
         hex_is_ascii_wrapper = False
         raw_score, is_clean, decoded_txt = score_plaintext_bytes(eff_bytes)
@@ -216,7 +349,6 @@ def extract_crypto_features(text_input: str) -> Tuple[np.ndarray, Dict[str, floa
 
     # Feature 4: Base64 / Encoding Wrapper Signature
     if is_b64_candidate and b64_decoded is not None:
-        # Strongest if it has padding, digits/symbols, or mixed case with no spaces, or decodes to clean ASCII/QSPN/hex
         b64_score = 0.78
         if raw_in.endswith("=") or "+" in raw_in or "/" in raw_in or any(c.isdigit() for c in raw_in):
             b64_score = 0.96
@@ -230,47 +362,55 @@ def extract_crypto_features(text_input: str) -> Tuple[np.ndarray, Dict[str, floa
     else:
         f4_encoding = 0.0
 
-    # Feature 5: Polyalphabetic / Multi-Byte Periodicity Signal
+    # Feature 5: Polyalphabetic / Multi-Byte Periodicity Signal (extended to p = 2..16!)
     f5_period = 0.0
     if is_qspn_token:
-        f5_period = 0.05
+        f5_period = 0.02
     elif has_hex_structure and len(eff_bytes) >= 12:
-        # Compare column-wise byte IC vs global byte IC + Hamming drop across periods 2..12
-        global_bic = _byte_ic(eff_bytes)
-        max_col_ic = global_bic
-        min_ham = 8.0
-        upper_p = min(10, len(eff_bytes) // 5)
-        for p in range(2, upper_p + 1):
-            col_ics = [_byte_ic(eff_bytes[j::p]) for j in range(p)]
-            avg_cic = sum(col_ics) / p
-            if avg_cic > max_col_ic:
-                max_col_ic = avg_cic
-            h_d = _normalized_hamming(eff_bytes, p)
-            if h_d < min_ham:
-                min_ham = h_d
-        ic_lift = max(0.0, max_col_ic - global_bic)
-        ham_signal = max(0.0, (3.6 - min_ham) / 1.8)
-        if global_bic < 0.052:
-            f5_period = min(1.0, max(0.0, ic_lift * 14.0 + 0.45 * ham_signal))
+        # If single-byte XOR already solved it cleanly, suppress spurious multi-byte periodicity!
+        if f2_readability >= 0.80:
+            f5_period = 0.04
         else:
-            f5_period = min(0.20, ic_lift * 3.0)
+            global_bic = _byte_ic(eff_bytes)
+            max_col_ic = global_bic
+            min_ham = 8.0
+            upper_p = min(16, max(2, len(eff_bytes) // 4))
+            for p in range(2, upper_p + 1):
+                col_ics = [_byte_ic(eff_bytes[j::p]) for j in range(p)]
+                avg_cic = sum(col_ics) / p
+                # Mild confidence weight when columns are short
+                conf_w = min(1.0, (len(eff_bytes) / p) / 5.0)
+                eff_cic = global_bic + (avg_cic - global_bic) * conf_w
+                if eff_cic > max_col_ic:
+                    max_col_ic = eff_cic
+                h_d = _normalized_hamming(eff_bytes, p)
+                if h_d < min_ham:
+                    min_ham = h_d
+            ic_lift = max(0.0, max_col_ic - global_bic)
+            ham_signal = max(0.0, (3.6 - min_ham) / 1.8)
+            if global_bic < 0.054:
+                f5_period = min(1.0, max(0.0, ic_lift * 15.0 + 0.45 * ham_signal))
+            else:
+                f5_period = min(0.20, ic_lift * 3.0)
     elif not is_b64_candidate:
         alpha = "".join(ch.lower() for ch in raw_in if ch.isalpha())
         if len(alpha) >= 14:
             global_aic = _index_of_coincidence(alpha)
             max_col_aic = global_aic
-            # Require at least 6 letters per column to avoid small-sample IC noise on Caesar text
-            upper_p = min(10, len(alpha) // 6)
+            # Extended to period 16 so 11–16 letter Vigenère keywords trigger strong periodicity!
+            upper_p = min(16, max(2, len(alpha) // 4))
             for p in range(2, upper_p + 1):
                 c_ics = [_index_of_coincidence(alpha[j::p]) for j in range(p)]
                 avg_c = sum(c_ics) / p
-                if avg_c > max_col_aic:
-                    max_col_aic = avg_c
+                conf_w = min(1.0, (len(alpha) / p) / 5.5)
+                eff_c = global_aic + (avg_c - global_aic) * conf_w
+                if eff_c > max_col_aic:
+                    max_col_aic = eff_c
             ic_lift = max(0.0, max_col_aic - global_aic)
-            if global_aic < 0.056:
-                f5_period = min(1.0, max(0.0, ic_lift * 24.0 + max(0.0, (0.056 - global_aic) * 18.0)))
+            if global_aic < 0.058:
+                f5_period = min(1.0, max(0.0, ic_lift * 24.0 + max(0.0, (0.058 - global_aic) * 20.0)))
             else:
-                f5_period = min(0.15, ic_lift * 5.0)
+                f5_period = min(0.15, ic_lift * 4.5)
 
     vec = np.array(
         [f0_entropy, f1_ic, f2_readability, f3_hex_fmt, f4_encoding, f5_period],
@@ -416,25 +556,29 @@ _CORPUS_SENTENCES: List[str] = [
     "The watcher sees what others miss when inspecting ciphertext distributions across multiple rounds.",
 ]
 
-_KEYWORDS = ["KEY", "ICE", "SUN", "CODE", "LOCK", "DARK", "CIPHER", "QUANTUM", "OBSIDIAN", "SHADOW", "CRYPTO", "SECRET"]
+_KEYWORDS = [
+    "KEY", "ICE", "SUN", "CODE", "LOCK", "DARK", "CIPHER", "QUANTUM",
+    "OBSIDIAN", "SHADOW", "CRYPTO", "SECRET", "QUANTUMLAB", "OBSIDIANCRYPT",
+    "CRYPTANALYSIS", "PHOTONMATRIX",
+]
 
 
 def generate_training_dataset(
-    samples_per_class: int = 36,
+    samples_per_class: int = 44,
     seed: int = 2026,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Generate a balanced 7-class cryptographic dataset (252+ real encrypted examples)."""
+    """Generate a balanced 7-class cryptographic dataset with hard nested-layer negatives."""
     rng = random.Random(seed)
     X_list: List[np.ndarray] = []
     y_list: List[int] = []
 
     def sample_text() -> str:
-        if rng.random() < 0.45:
+        if rng.random() < 0.40:
             return rng.choice(_CORPUS_SENTENCES)
         s1 = rng.choice(_CORPUS_SENTENCES)
         s2 = rng.choice(_CORPUS_SENTENCES)
         combined = f"{s1} {s2}"
-        max_len = rng.randint(55, min(145, len(combined)))
+        max_len = rng.randint(55, min(160, len(combined)))
         return combined[:max_len].strip()
 
     for _ in range(samples_per_class):
@@ -449,75 +593,87 @@ def generate_training_dataset(
         X_list.append(extract_crypto_features(caesar_shift_text(pt1, shift))[0])
         y_list.append(1)
 
-        # Class 2: vigenere
+        # Class 2: vigenere (including 11–16 letter keywords!)
         pt2 = sample_text()
         kw = rng.choice(_KEYWORDS)
         X_list.append(extract_crypto_features(vigenere_transform(pt2, kw, decrypt=False))[0])
         y_list.append(2)
 
-        # Class 3: xor_single (hex of single-byte XOR over plaintext OR inner Caesar/Vigenère!)
+        # Class 3: xor_single (including stealth low keys 0x01..0x1F + XOR over Caesar/Vig/Hex/QSPN!)
         pt3 = sample_text()
-        if rng.random() < 0.30:
-            # Teach QNN that XOR wrapping Caesar/Vigenère is STILL xor_single!
+        x_var = rng.random()
+        if x_var < 0.25:
             pt3 = caesar_shift_text(pt3, rng.randint(1, 25))
-        k_byte = rng.randint(1, 255)
+        elif x_var < 0.45:
+            pt3 = vigenere_transform(pt3, rng.choice(_KEYWORDS), decrypt=False)
+        elif x_var < 0.65:
+            pt3 = encrypt_message(pt3[:45], key_bits=6, mode="ctr")["encrypted_token"]
+        elif x_var < 0.80:
+            pt3 = repeating_xor_encrypt_hex(pt3[:65], rng.choice(_KEYWORDS[:8]))["ciphertext_hex"]
+        # Explicitly sample stealth low keys (0x01..0x1F) 35% of the time!
+        k_byte = rng.randint(1, 31) if rng.random() < 0.35 else rng.randint(32, 255)
         ct_xor = xor_encrypt_hex(pt3, k_byte)["ciphertext_hex"]
         X_list.append(extract_crypto_features(ct_xor)[0])
         y_list.append(3)
 
-        # Class 4: xor_repeating (hex of multi-byte repeating XOR)
+        # Class 4: xor_repeating (over plaintext, Vigenère, AND QSPN1 tokens!)
         pt4 = sample_text()
-        if len(pt4) < 70:
+        if len(pt4) < 75:
             pt4 = f"{pt4} {rng.choice(_CORPUS_SENTENCES)}"
-        kw4 = rng.choice(_KEYWORDS)
+        rx_var = rng.random()
+        if rx_var < 0.30:
+            pt4 = vigenere_transform(pt4, rng.choice(_KEYWORDS[:10]), decrypt=False)
+        elif rx_var < 0.55:
+            pt4 = encrypt_message(pt4[:65], key_bits=8, mode="ctr")["encrypted_token"]
+        kw4 = rng.choice(_KEYWORDS[:10] + ["#9$k!7@", "X4@p!2"])
         ct_rx = repeating_xor_encrypt_hex(pt4, kw4)["ciphertext_hex"]
         X_list.append(extract_crypto_features(ct_rx)[0])
         y_list.append(4)
 
-        # Class 5: encoding (Base64 of hex/raw-XOR/Vigenère/QSPN OR hex-of-ASCII)
+        # Class 5: encoding (Base64 of hex/raw-XOR/Vigenère/QSPN OR genuine Hex wrapper)
         pt5 = sample_text()
         enc_variant = rng.random()
-        if enc_variant < 0.30:
-            # Base64 of hex string (exact outer layer of XOR->Base64 and QSPN->XOR->Base64!)
+        if enc_variant < 0.28:
             inner_hex = xor_encrypt_hex(pt5, rng.randint(1, 255))["ciphertext_hex"]
             wrapped = base64.b64encode(inner_hex.encode("utf-8")).decode("ascii")
-        elif enc_variant < 0.55:
-            # Base64 of raw binary XOR bytes
+        elif enc_variant < 0.50:
             inner = bytes.fromhex(xor_encrypt_hex(pt5, rng.randint(1, 255))["ciphertext_hex"])
             wrapped = base64.b64encode(inner).decode("ascii")
-        elif enc_variant < 0.80:
-            # Base64 of Vigenère text or QSPN1 token
+        elif enc_variant < 0.72:
             if rng.random() < 0.5:
                 inner_str = vigenere_transform(pt5, rng.choice(_KEYWORDS), decrypt=False)
             else:
                 inner_str = encrypt_message(pt5[:45], key_bits=6, mode="ctr")["encrypted_token"]
             wrapped = base64.b64encode(inner_str.encode("utf-8")).decode("ascii")
+        elif enc_variant < 0.86:
+            # Hex wrapper around inner hex ciphertext (e.g. XOR -> Hex)
+            inner_hex = xor_encrypt_hex(pt5[:55], rng.randint(1, 255))["ciphertext_hex"]
+            wrapped = inner_hex.encode("utf-8").hex()
         else:
-            # Hex wrapper around ASCII text
+            # Hex wrapper around ASCII text / QSPN1 token
             wrapped = pt5[:60].encode("utf-8").hex()
         X_list.append(extract_crypto_features(wrapped)[0])
         y_list.append(5)
 
-        # Class 6: qspn_block (QSPN1 token or raw Q-SPN block ciphertext hex)
-        pt6 = sample_text()[: rng.randint(25, 65)]
+        # Class 6: qspn_block (CTR & ECB, both QSPN1 token & raw Q-SPN hex!)
+        pt6 = sample_text()[: rng.randint(30, 75)]
         kb = rng.choice([4, 5, 6, 8, 10, 12])
         mode = rng.choice(["ctr", "ecb"])
         enc6 = encrypt_message(pt6, key_bits=kb, mode=mode)
-        sample6 = enc6["encrypted_token"] if rng.random() < 0.55 else enc6["ciphertext_hex"]
+        sample6 = enc6["encrypted_token"] if rng.random() < 0.50 else enc6["ciphertext_hex"]
         X_list.append(extract_crypto_features(sample6)[0])
         y_list.append(6)
 
     X = np.vstack(X_list)
     y = np.array(y_list, dtype=np.int64)
-    # Shuffle deterministically
     idx = list(range(len(y)))
     rng.shuffle(idx)
     return X[idx], y[idx]
 
 
 def train_qnn_model(
-    samples_per_class: int = 36,
-    max_iter: int = 75,
+    samples_per_class: int = 44,
+    max_iter: int = 85,
     seed: int = 2026,
     save_to_disk: bool = True,
 ) -> Dict[str, Any]:

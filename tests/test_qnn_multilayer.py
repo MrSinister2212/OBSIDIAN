@@ -168,3 +168,54 @@ def test_qnn_api_endpoints_and_post_quantum_guard():
     pq = client.post("/api/qnn/multilayer/crack", json={"ciphertext_input": f"EOE1.{eoe_payload}"})
     assert pq.status_code == 200
     assert pq.json()["infeasible"] is True
+
+
+def test_hardened_v241_adversarial_stacks_and_obsidian_boss():
+    """Verify v2.4.1 hardened QNN + peeler defeats all 4 adversarial traps (including 5-layer OBSIDIAN BOSS)."""
+    pt = (
+        "Deep beneath the frozen glacier lies an ancient observatory built to track distant pulsars "
+        "across the galaxy while emergency beacons transmit encrypted coordinates every night."
+    )
+
+    # 1. Stealth low-key XOR (0x04 / 0x05) over English/Base64 (previously spoofed Hex wrapper)
+    enc_low = encrypt_multilayer(pt, [{"type": "xor_single", "key": "0x05"}, {"type": "base64"}])
+    r_low = run_qnn_multilayer_crack(enc_low["final_ciphertext"], max_layers=6, shots=256)
+    assert r_low["success"] is True
+    assert r_low["final_plaintext"] == pt
+
+    # 2. Q-SPN wrapped in Repeating-Key XOR + Base64 (previously broke English column scoring)
+    enc_qrx = encrypt_multilayer(
+        pt[:100],
+        [
+            {"type": "qspn", "key_bits": 8, "key": 219},
+            {"type": "xor_repeating", "key": "KRAKEN"},
+            {"type": "base64"},
+        ],
+    )
+    r_qrx = run_qnn_multilayer_crack(enc_qrx["final_ciphertext"], max_layers=6, shots=256)
+    assert r_qrx["success"] is True
+    assert r_qrx["final_plaintext"] == pt[:100]
+
+    # 3. Raw Q-SPN 8-bit ECB hex WITHOUT QSPN1 token header wrapped in XOR + Base64
+    raw_ecb = encrypt_message(pt[:100], key_bits=8, key_int=187, mode="ecb")["ciphertext_hex"]
+    raw_xor = xor_encrypt_hex(raw_ecb, 0xB9)["ciphertext_hex"]
+    raw_b64 = base64.b64encode(raw_xor.encode("utf-8")).decode("ascii")
+    r_ecb = run_qnn_multilayer_crack(raw_b64, max_layers=6, shots=256)
+    assert r_ecb["success"] is True
+    assert r_ecb["final_plaintext"] == pt[:100]
+
+    # 4. 5-Layer OBSIDIAN BOSS: 13-letter Vigenère -> 12-bit Q-SPN -> 7B symbol RepXOR -> stealth XOR(0x04) -> Base64
+    enc_boss = encrypt_multilayer(
+        pt,
+        [
+            {"type": "vigenere", "key": "QXZJVWKPBMYFH"},
+            {"type": "qspn", "key_bits": 12, "key": 3893},
+            {"type": "xor_repeating", "key": "#9$k!7@"},
+            {"type": "xor_single", "key": "0x04"},
+            {"type": "base64"},
+        ],
+    )
+    r_boss = run_qnn_multilayer_crack(enc_boss["final_ciphertext"], max_layers=6, shots=256)
+    assert r_boss["success"] is True
+    assert r_boss["layers_peeled"] == 5
+    assert r_boss["final_plaintext"] == pt

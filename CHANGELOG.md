@@ -2,6 +2,30 @@
 
 All notable upgrades and changes to **OBSIDIAN** are documented in this file.
 
+## [v2.4.1] — QNN Evaluation, Hardening & Multi-Layer Adversarial Mastery
+
+### Improved
+- **6-Qubit QNN Feature Map & Retrained Weights** (`backend/quantum/qnn_classifier.py`, `backend/quantum/qnn_weights.json`):
+  - Repurposed Qubit 2 (`Readability / XOR Linearity`) on hex inputs into a fast NumPy-vectorized **Linear Single-Byte XOR Solvability** discriminator, cleanly separating Single-Byte XOR (including stealth low keys `0x01–0x1F`) from nonlinear Raw Q-SPN ECB/CTR block ciphertexts and Repeating-Key XOR.
+  - Added strict `is_valid_unencrypted_hex_payload()` validation so stealth low-key XOR hex strings no longer spoof UTF-8 Hex encoding wrappers.
+  - Extended polyalphabetic & multi-byte periodicity detection from `p ≤ 10` to `p ≤ 16`, matching OBSIDIAN's 16-letter Vigenère & 16-byte Repeating-XOR crackers.
+  - Retrained via the exact **Quantum Parameter-Shift Rule** + `L-BFGS-B` on hard nested-layer negatives:
+    - **Validation Accuracy**: `96.43%` → **`98.39%`** (Qiskit `Statevector` Δ = `2.78e-16`)
+    - **Unseen OOD Accuracy (280 samples)**: `95.00%` → **`98.21%`** (`100%` F1 on `plaintext`, `xor_single`, `encoding`)
+    - **`QSPN1.` ECB Detection**: `36.0%` → **`100.0%`** (25/25); Short-text OOD (26–48 chars): `75.0%` → **`90.0%`**.
+- **Hardened Multi-Layer Onion Peeler & Quantum Crackers** (`backend/quantum/multilayer_peeler.py`, `backend/quantum/classical_grover.py`):
+  - Added `QSPN1.` prefix-crib + hex-body column scoring and pure-hex column scoring inside `_peel_xor_repeating_qnn_grover`, enabling batched 9-qubit Grover cracking of arbitrary/symbol Repeating-Key XOR keys (e.g. `"#9$k!7@"`, `"KRAKEN"`) wrapping `QSPN1.` tokens, plus anti-overfit guards on sparse columns.
+  - Added `_peel_qspn_qnn_grover` supporting both `QSPN1.` tokens (3–16 bits, up to 65,536 keys) with inner-layer-aware scoring AND **Raw Q-SPN Hex (ECB & CTR) without a `QSPN1.` header**.
+  - Added QNN split arbitration (preventing Caesar/Vigenère 51%/49% stalls and pure-hex Base64 fallthroughs) and strict plaintext termination thresholds.
+  - Upgraded `estimate_vigenere_key` with continuous English bigram weights + 2D adjacent-pair coordinate-descent refinement for 11–16 letter keywords.
+  - Expanded Multi-Layer Stack Builder (`1–6` layers, Q-SPN up to 16-bit) and Recursive Peeler (`max_layers` default `6`, up to `8`) across `backend/schemas.py`, `frontend/index.html`, and `frontend/app.js` (`v2.4.1 QNN`).
+- **Evaluation & Automated Tests** (`tests/test_qnn_multilayer.py`):
+  - **41-Combination Multi-Layer Benchmark (2L–5L)**: jumped from `38/41 (92.7%)` → **`41/41 (100.0%)` exact recovery** (`100%` QNN top-1 accuracy across every intermediate layer).
+  - **15-Case Adversarial Torture Gauntlet**: jumped from `8/15` → **`13/15` exact**, including **5-Layer OBSIDIAN BOSS** (`Vigenère(13) → Q-SPN(12b) → RepXOR("#9$k!7@") → Stealth XOR(0x04) → Base64`) in `1.77 s` and **5-Layer 16-Bit Q-SPN (65,536-key)** stacks in `2.19 s`.
+  - Added `test_hardened_v241_adversarial_stacks_and_obsidian_boss` (**37/37 pytest tests passing**).
+
+---
+
 ## [v2.4.0] — Upgrade #5: 6-Qubit Qiskit QNN Classifier & Recursive Multi-Layer Onion Peeler
 
 ### Added

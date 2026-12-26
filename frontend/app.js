@@ -1555,8 +1555,8 @@ function initQNNModule() {
   });
 
   $("btn-ml-add-layer").addEventListener("click", () => {
-    if (state.mlLayers.length >= 5) {
-      alert("Maximum 5 stacked layers.");
+    if (state.mlLayers.length >= 6) {
+      alert("Maximum 6 stacked layers.");
       return;
     }
     state.mlLayers.push({ type: "base64", key: "" });
@@ -1965,7 +1965,7 @@ async function checkHealth() {
     const res = await fetch("/api/health");
     const data = await res.json();
     pill.classList.add("ready");
-    pill.innerHTML = `<span class="dot"></span><span>Qiskit ${data.qiskit_version} &middot; Aer ${data.qiskit_aer_version} &middot; v2.4 QNN</span>`;
+    pill.innerHTML = `<span class="dot"></span><span>Qiskit ${data.qiskit_version} &middot; Aer ${data.qiskit_aer_version} &middot; v2.4.1 QNN</span>`;
   } catch {
     pill.innerHTML = `<span class="dot"></span><span>Backend Offline</span>`;
   }

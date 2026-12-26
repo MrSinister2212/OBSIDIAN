@@ -184,15 +184,15 @@ class QNNClassifyRequest(BaseModel):
 class MultiLayerSpec(BaseModel):
     type: str = Field(..., pattern="^(caesar|vigenere|xor_single|xor_repeating|qspn|base64|hex)$")
     key: Optional[Any] = None
-    key_bits: int = Field(6, ge=3, le=12)
+    key_bits: int = Field(6, ge=3, le=16)
 
 
 class MultiLayerEncryptRequest(BaseModel):
     plaintext: str = Field(..., min_length=4, max_length=2000)
-    layers: List[MultiLayerSpec] = Field(..., min_length=1, max_length=5)
+    layers: List[MultiLayerSpec] = Field(..., min_length=1, max_length=6)
 
 
 class MultiLayerCrackRequest(BaseModel):
-    ciphertext_input: str = Field(..., min_length=2, max_length=12000)
-    max_layers: int = Field(5, ge=1, le=6)
+    ciphertext_input: str = Field(..., min_length=2, max_length=16000)
+    max_layers: int = Field(6, ge=1, le=8)
     shots: int = Field(512, ge=64, le=4096)

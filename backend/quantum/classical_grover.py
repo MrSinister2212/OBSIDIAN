@@ -454,13 +454,95 @@ def _chi_squared_shift(col_lower: str, shift: int) -> float:
     return chi2
 
 
+# Standard general English letter-bigram log-frequency weights (top ~200 common digrams)
+# Enables accurate scoring of shorter Vigenère ciphertexts (including 11–16 letter keys)
+# without overfitting to any specific corpus.
+_VIG_BIGRAM_WEIGHTS: Dict[str, float] = {
+    "th": 3.5, "he": 3.2, "in": 2.6, "er": 2.4, "an": 2.3, "re": 2.1, "on": 2.0, "at": 1.9,
+    "en": 1.9, "nd": 1.8, "ti": 1.8, "es": 1.8, "or": 1.7, "te": 1.7, "of": 1.7, "ed": 1.7,
+    "is": 1.6, "it": 1.6, "al": 1.6, "ar": 1.6, "st": 1.6, "to": 1.6, "nt": 1.6, "ng": 1.5,
+    "se": 1.5, "ha": 1.5, "as": 1.5, "ou": 1.5, "io": 1.4, "le": 1.4, "ve": 1.4, "co": 1.4,
+    "me": 1.4, "de": 1.4, "hi": 1.4, "ri": 1.4, "ro": 1.4, "ic": 1.3, "ne": 1.3, "ea": 1.3,
+    "ra": 1.3, "ce": 1.3, "li": 1.3, "ch": 1.3, "ll": 1.3, "be": 1.3, "ma": 1.3, "si": 1.3,
+    "om": 1.2, "ur": 1.2, "ca": 1.2, "el": 1.2, "ta": 1.2, "la": 1.2, "ns": 1.2, "di": 1.2,
+    "fo": 1.2, "ho": 1.2, "pe": 1.2, "ec": 1.2, "pr": 1.2, "no": 1.2, "ct": 1.2, "us": 1.2,
+    "ac": 1.2, "ot": 1.2, "il": 1.2, "tr": 1.2, "ly": 1.2, "nc": 1.1, "et": 1.1, "ut": 1.1,
+    "ss": 1.1, "so": 1.1, "rs": 1.1, "un": 1.1, "lo": 1.1, "wa": 1.1, "ge": 1.1, "ie": 1.1,
+    "wh": 1.1, "ee": 1.1, "wi": 1.1, "em": 1.1, "ad": 1.1, "ol": 1.1, "rt": 1.1, "po": 1.1,
+    "we": 1.1, "na": 1.1, "ul": 1.1, "ni": 1.1, "ts": 1.1, "mo": 1.1, "ow": 1.1, "pa": 1.1,
+    "im": 1.0, "mi": 1.0, "ai": 1.0, "sh": 1.0, "ir": 1.0, "su": 1.0, "id": 1.0, "os": 1.0,
+    "iv": 1.0, "ia": 1.0, "am": 1.0, "fi": 1.0, "ci": 1.0, "vi": 1.0, "pl": 1.0, "ig": 1.0,
+    "tu": 1.0, "ev": 1.0, "ld": 1.0, "ry": 1.0, "mp": 1.0, "fe": 1.0, "bl": 1.0, "ab": 1.0,
+    "gh": 1.0, "ty": 1.0, "op": 1.0, "wo": 1.0, "sa": 1.0, "ay": 1.0, "ex": 1.0, "ke": 1.0,
+    "fr": 1.0, "oo": 1.0, "av": 1.0, "ag": 1.0, "qu": 1.0, "cr": 1.0, "sp": 1.0, "dr": 1.0,
+    "fl": 0.9, "br": 0.9, "cl": 0.9, "gr": 0.9, "oc": 0.9, "va": 0.9, "au": 0.9, "lt": 0.9,
+    "ey": 0.9, "ys": 0.9, "ob": 0.9, "bs": 0.9, "sf": 0.9, "ua": 0.9, "um": 0.9, "do": 0.9,
+    "pr": 1.2, "ot": 1.2, "to": 1.6, "co": 1.4, "ol": 1.1, "ct": 1.2, "iv": 1.0, "ve": 1.4,
+    "tr": 1.2, "ns": 1.2, "fe": 1.0, "er": 2.4, "ke": 1.0, "au": 0.9, "lt": 0.9, "sh": 1.0,
+    "ha": 1.5, "ad": 1.1, "ow": 1.1, "ep": 0.9, "ba": 0.9, "bo": 0.9, "bu": 0.9, "by": 0.9,
+    "ch": 1.3, "ck": 0.9, "da": 0.9, "du": 0.9, "fa": 0.9, "fu": 0.9, "ga": 0.9, "go": 0.9,
+    "gu": 0.9, "hu": 0.9, "ip": 0.9, "ju": 0.8, "kn": 0.9, "la": 1.2, "lu": 0.9, "mu": 0.9,
+    "nu": 0.9, "oa": 0.9, "od": 0.9, "og": 0.9, "oi": 0.9, "ok": 0.9, "ov": 0.9, "ph": 0.9,
+    "pi": 0.9, "pu": 0.9, "rb": 0.8, "rc": 0.9, "rd": 0.9, "rf": 0.8, "rg": 0.9, "rk": 0.9,
+    "rl": 0.9, "rm": 0.9, "rn": 0.9, "rp": 0.9, "rr": 0.9, "rv": 0.9, "ry": 1.0, "sc": 0.9,
+    "sk": 0.8, "sl": 0.9, "sm": 0.9, "sn": 0.8, "st": 1.6, "sw": 0.8, "sy": 0.9, "tw": 0.8,
+    "ug": 0.9, "uk": 0.7, "up": 0.9, "vo": 0.9, "wr": 0.8, "xp": 0.8, "xt": 0.9, "ye": 0.9,
+    "yo": 0.9, "ze": 0.8, "zi": 0.8,
+}
+
+_VIG_IMPOSSIBLE_BIGRAMS = {
+    "bk", "bq", "bx", "cb", "cf", "cg", "cj", "cp", "cv", "cw", "cx", "dx", "fb", "fc", "fd",
+    "fg", "fh", "fj", "fk", "fm", "fn", "fp", "fq", "fv", "fw", "fx", "fz", "gb", "gc", "gf",
+    "gj", "gk", "gp", "gq", "gv", "gw", "gx", "gz", "hb", "hc", "hd", "hf", "hg", "hh", "hj",
+    "hk", "hl", "hm", "hn", "hp", "hq", "hr", "hs", "hv", "hx", "hz", "jb", "jc", "jd", "jf",
+    "jg", "jh", "jj", "jk", "jl", "jm", "jn", "jp", "jq", "jr", "js", "jt", "jv", "jw", "jx",
+    "jy", "jz", "kb", "kc", "kd", "kf", "kg", "kj", "kk", "km", "kp", "kq", "kr", "kt", "kv",
+    "kw", "kx", "kz", "lq", "lx", "lz", "mg", "mj", "mk", "mq", "mx", "mz", "pb", "pc", "pd",
+    "pf", "pg", "pj", "pk", "pm", "pn", "pq", "pv", "pw", "px", "pz", "qa", "qb", "qc", "qd",
+    "qe", "qf", "qg", "qh", "qi", "qj", "qk", "ql", "qm", "qn", "qo", "qp", "qq", "qr", "qs",
+    "qt", "qv", "qw", "qx", "qy", "qz", "sx", "sz", "tb", "tc", "td", "tf", "tg", "tj", "tk",
+    "tl", "tm", "tn", "tp", "tq", "tv", "tx", "tz", "vb", "vc", "vd", "vf", "vg", "vh", "vj",
+    "vk", "vl", "vm", "vn", "vp", "vq", "vr", "vs", "vt", "vv", "vw", "vx", "vz", "wb", "wc",
+    "wd", "wf", "wg", "wj", "wk", "wm", "wp", "wq", "wt", "wv", "ww", "wx", "wz", "xb", "xc",
+    "xd", "xf", "xg", "xh", "xj", "xk", "xl", "xm", "xn", "xo", "xp", "xq", "xr", "xs", "xv",
+    "xw", "xx", "xz", "yj", "yk", "yq", "yv", "yx", "yz", "zb", "zc", "zd", "zf", "zg", "zh",
+    "zj", "zk", "zl", "zm", "zn", "zp", "zq", "zr", "zs", "zt", "zv", "zw", "zx",
+}
+
+
+def _score_vigenere_english(text: str) -> float:
+    """Combined readability + rich continuous English bigram + word-boundary scoring for Vigenère."""
+    base_sc, _, _ = score_plaintext_bytes(text.encode("utf-8"))
+    low = text.lower()
+    words = [w for w in "".join(ch if ch.isalpha() else " " for ch in low).split() if w]
+    bg_total = 0.0
+    bg_cnt = 0
+    bad_bg = 0
+    for w in words:
+        for i in range(len(w) - 1):
+            bg = w[i : i + 2]
+            bg_cnt += 1
+            if bg in _VIG_BIGRAM_WEIGHTS:
+                bg_total += _VIG_BIGRAM_WEIGHTS[bg]
+            elif bg in _VIG_IMPOSSIBLE_BIGRAMS:
+                bad_bg += 1
+        # Penalize 3+ letter words with zero vowels (strong signal against garbled words like 'orag' vs 'crpt')
+        if len(w) >= 3 and not any(ch in "aeiouy" for ch in w):
+            bg_total -= 2.5
+    if bg_cnt > 0:
+        bg_norm = (bg_total - 2.8 * bad_bg) / bg_cnt
+    else:
+        bg_norm = 0.0
+    return base_sc + 1.85 * bg_norm
+
+
 def estimate_vigenere_key(
     ciphertext_text: str,
     forced_key_len: Optional[int] = None,
     known_crib: Optional[str] = None,
     max_key_len: int = 16,
 ) -> Dict[str, Any]:
-    """Estimate Vigenère keyword length via Friedman IC + Chi-Squared + full text readability."""
+    """Estimate Vigenère keyword length via Friedman IC + Chi-Squared + 1D/2D bigram coordinate descent."""
     letters_lower = "".join(ch.lower() for ch in ciphertext_text if ch.isalpha())
     n = len(letters_lower)
     if n < 10:
@@ -482,27 +564,23 @@ def estimate_vigenere_key(
     for klen in candidate_lens:
         cols = [letters_lower[i::klen] for i in range(klen)]
         mean_ic = sum(_index_of_coincidence(c) for c in cols) / klen
-        col_ranked = [sorted(range(26), key=lambda s: _chi_squared_shift(col, s))[:5] for col in cols]
+        col_ranked = [sorted(range(26), key=lambda s: _chi_squared_shift(col, s))[:6] for col in cols]
         shifts = [r[0] for r in col_ranked]
 
-        # 2-pass coordinate-descent refinement over all 26 shifts per position using full bigram/trigram/word score
+        # 2-pass 1D coordinate-descent refinement over all 26 shifts per position
         for _pass in range(2):
             changed = False
             for pos in range(klen):
                 best_local_s = shifts[pos]
                 kw_cur = "".join(chr(65 + s) for s in shifts)
-                best_local_sc = score_plaintext_bytes(
-                    vigenere_transform(ciphertext_text, kw_cur, decrypt=True).encode("utf-8")
-                )[0]
+                best_local_sc = _score_vigenere_english(vigenere_transform(ciphertext_text, kw_cur, decrypt=True))
                 for cand_s in range(26):
                     if cand_s == shifts[pos]:
                         continue
                     trial = list(shifts)
                     trial[pos] = cand_s
                     kw_t = "".join(chr(65 + s) for s in trial)
-                    t_sc = score_plaintext_bytes(
-                        vigenere_transform(ciphertext_text, kw_t, decrypt=True).encode("utf-8")
-                    )[0]
+                    t_sc = _score_vigenere_english(vigenere_transform(ciphertext_text, kw_t, decrypt=True))
                     if t_sc > best_local_sc:
                         best_local_sc = t_sc
                         best_local_s = cand_s
@@ -514,24 +592,87 @@ def estimate_vigenere_key(
         keyword = "".join(chr(65 + s) for s in shifts)
         dec_text = vigenere_transform(ciphertext_text, keyword, decrypt=True)
         full_score, full_clean, _ = score_plaintext_bytes(dec_text.encode("utf-8"))
+        rich_score = _score_vigenere_english(dec_text)
         crib_hit = bool(crib and crib in dec_text.lower())
 
-        # Combine English readability score + IC closeness to English (0.0667) - parsimony penalty
+        # Combine rich English readability score + IC closeness to English (0.0667) - parsimony penalty
         ic_bonus = 8.0 * max(0.0, mean_ic - 0.042)
-        rank_score = full_score + ic_bonus - 0.07 * klen + (100.0 if crib_hit else 0.0)
+        rank_score = rich_score + ic_bonus - 0.07 * klen + (100.0 if crib_hit else 0.0)
         evals.append(
             {
                 "key_len": klen,
                 "mean_ic": round(mean_ic, 4),
                 "shifts": shifts,
+                "col_ranked": col_ranked,
                 "keyword": keyword,
                 "full_score": full_score,
+                "rich_score": rich_score,
                 "rank_score": round(rank_score, 4),
                 "clean": full_clean,
                 "crib_hit": crib_hit,
                 "plaintext": dec_text,
             }
         )
+
+    # 2D adjacent-pair coordinate-descent polish on top-3 candidate lengths to escape pairwise local minima!
+    top_candidates = sorted(evals, key=lambda e: (e["crib_hit"], e["rank_score"]), reverse=True)[:3]
+    for cand in top_candidates:
+        klen = cand["key_len"]
+        shifts = list(cand["shifts"])
+        col_ranked = cand["col_ranked"]
+        kw_cur = "".join(chr(65 + s) for s in shifts)
+        best_sc = _score_vigenere_english(vigenere_transform(ciphertext_text, kw_cur, decrypt=True))
+
+        improved_any = False
+        for pos in range(klen):
+            nxt = (pos + 1) % klen
+            pool_a = list(dict.fromkeys([shifts[pos]] + col_ranked[pos][:5]))
+            pool_b = list(dict.fromkeys([shifts[nxt]] + col_ranked[nxt][:5]))
+            best_pair = (shifts[pos], shifts[nxt])
+            for sa in pool_a:
+                for sb in pool_b:
+                    if sa == shifts[pos] and sb == shifts[nxt]:
+                        continue
+                    trial = list(shifts)
+                    trial[pos] = sa
+                    trial[nxt] = sb
+                    kw_t = "".join(chr(65 + s) for s in trial)
+                    t_sc = _score_vigenere_english(vigenere_transform(ciphertext_text, kw_t, decrypt=True))
+                    if t_sc > best_sc + 1e-6:
+                        best_sc = t_sc
+                        best_pair = (sa, sb)
+                        improved_any = True
+            shifts[pos], shifts[nxt] = best_pair
+
+        if improved_any:
+            # Final 1D sweep over all 26 shifts after breaking pairwise minima
+            for pos in range(klen):
+                best_local_s = shifts[pos]
+                for cand_s in range(26):
+                    if cand_s == shifts[pos]:
+                        continue
+                    trial = list(shifts)
+                    trial[pos] = cand_s
+                    kw_t = "".join(chr(65 + s) for s in trial)
+                    t_sc = _score_vigenere_english(vigenere_transform(ciphertext_text, kw_t, decrypt=True))
+                    if t_sc > best_sc + 1e-6:
+                        best_sc = t_sc
+                        best_local_s = cand_s
+                shifts[pos] = best_local_s
+
+            keyword = "".join(chr(65 + s) for s in shifts)
+            dec_text = vigenere_transform(ciphertext_text, keyword, decrypt=True)
+            full_score, full_clean, _ = score_plaintext_bytes(dec_text.encode("utf-8"))
+            crib_hit = bool(crib and crib in dec_text.lower())
+            ic_bonus = 8.0 * max(0.0, cand["mean_ic"] - 0.042)
+            cand["shifts"] = shifts
+            cand["keyword"] = keyword
+            cand["plaintext"] = dec_text
+            cand["full_score"] = full_score
+            cand["rich_score"] = best_sc
+            cand["clean"] = full_clean
+            cand["crib_hit"] = crib_hit
+            cand["rank_score"] = round(best_sc + ic_bonus - 0.07 * klen + (100.0 if crib_hit else 0.0), 4)
 
     best = max(evals, key=lambda e: (e["crib_hit"], e["rank_score"]))
     shifts = best["shifts"]
