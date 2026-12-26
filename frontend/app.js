@@ -1,0 +1,1492 @@
+/* ============================================================================
+ * QuantumEncryptor Lab — Interactive Frontend Controller & Quantum Visualizers
+ * ============================================================================ */
+
+const state = {
+  symEnc: null,
+  symLastCiphertext: "",
+  symGrover: null,
+  symCircuitSource: "grover",
+  groverMode: "coa", // 'coa' (paste any encrypted text) or 'kpa' (known P0 -> C0)
+  bb84Sim: null,
+  bb84Enc: null,
+  qotpMode: "state",
+  qotpPreset: "plus",
+  qotpStateRes: null,
+  qotpTextRes: null,
+  rsaKeys: null,
+  rsaEnc: null,
+  shorRes: null,
+  inspectors: {
+    sym: { view: "svg", circuit: null },
+    bb84: { view: "svg", circuit: null },
+    qotp: { view: "svg", circuit: null },
+    shor: { view: "svg", circuit: null },
+  },
+};
+
+const $ = (id) => document.getElementById(id);
+
+async function apiPost(url, payload) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.detail || `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+function setLoading(btn, loading, loadingText) {
+  if (!btn) return;
+  if (loading) {
+    btn.dataset.origText = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = `<span class="mono">${loadingText || "Simulating Qiskit circuit..."}</span>`;
+  } else {
+    btn.disabled = false;
+    if (btn.dataset.origText) btn.innerHTML = btn.dataset.origText;
+  }
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+/* ============================================================================
+ * 1. INTERACTIVE SVG QUANTUM CIRCUIT RENDERER & INSPECTOR
+ * ============================================================================ */
+
+function initCircuitInspectors() {
+  document.querySelectorAll(".circuit-actions").forEach((bar) => {
+    const key = bar.dataset.inspector;
+    bar.innerHTML = `
+      <div class="pill-switch" data-view-switch="${key}">
+        <button class="pill active" data-view="svg">SVG Circuit</button>
+        <button class="pill" data-view="ascii">Qiskit ASCII</button>
+        <button class="pill" data-view="qasm">OpenQASM 2.0</button>
+      </div>
+      <button class="btn btn-secondary btn-xs" data-copy-qasm="${key}">Copy QASM</button>
+      <button class="btn btn-secondary btn-xs" data-dl-qasm="${key}">Download .qasm</button>
+    `;
+
+    bar.querySelectorAll("[data-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        bar.querySelectorAll("[data-view]").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.inspectors[key].view = btn.dataset.view;
+        renderCircuitInspector(key);
+      });
+    });
+
+    bar.querySelector(`[data-copy-qasm="${key}"]`).addEventListener("click", async (e) => {
+      const c = state.inspectors[key].circuit;
+      if (!c) return;
+      await navigator.clipboard.writeText(c.qasm || "");
+      const orig = e.target.textContent;
+      e.target.textContent = "Copied!";
+      setTimeout(() => (e.target.textContent = orig), 1200);
+    });
+
+    bar.querySelector(`[data-dl-qasm="${key}"]`).addEventListener("click", () => {
+      const c = state.inspectors[key].circuit;
+      if (!c) return;
+      const blob = new Blob([c.qasm || ""], { type: "text/plain" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `${(c.name || "circuit").replace(/[^a-z0-9_-]+/gi, "_").toLowerCase()}.qasm`;
+      a.click();
+    });
+  });
+}
+
+function setInspectorCircuit(key, circuit) {
+  state.inspectors[key].circuit = circuit;
+  const titleEl = $(`${key}-circuit-title`);
+  if (titleEl && circuit && circuit.name) {
+    titleEl.textContent = circuit.name;
+  }
+  renderCircuitInspector(key);
+}
+
+function renderCircuitInspector(key) {
+  const container = $(`${key}-circuit-body`);
+  const { view, circuit } = state.inspectors[key];
+  if (!container) return;
+
+  if (!circuit) {
+    container.innerHTML = `<div class="empty-state">Run a quantum operation above to inspect its Qiskit circuit.</div>`;
+    return;
+  }
+
+  const statsHtml = `
+    <div class="circuit-meta-bar">
+      <div class="circuit-stats">
+        <span class="stat-pill">Qubits: <strong>${circuit.num_qubits}</strong></span>
+        <span class="stat-pill">Clbits: <strong>${circuit.num_clbits}</strong></span>
+        <span class="stat-pill">Depth: <strong>${circuit.depth}</strong></span>
+        <span class="stat-pill">Total Gates: <strong>${circuit.gate_count}</strong></span>
+      </div>
+    </div>
+    ${circuit.note ? `<div class="circuit-note">${escapeHtml(circuit.note)}</div>` : ""}
+  `;
+
+  if (view === "ascii") {
+    container.innerHTML = `${statsHtml}<pre class="circuit-pre">${escapeHtml(circuit.ascii_diagram)}</pre>`;
+    return;
+  }
+  if (view === "qasm") {
+    container.innerHTML = `${statsHtml}<pre class="circuit-pre">${escapeHtml(circuit.qasm)}</pre>`;
+    return;
+  }
+
+  // Interactive SVG View
+  const svgMarkup = buildCircuitSVG(circuit);
+  container.innerHTML = `${statsHtml}<div class="svg-circuit-scroll">${svgMarkup}</div>`;
+  attachSvgTooltips(container);
+}
+
+function buildCircuitSVG(circuit) {
+  const numQ = circuit.qubit_labels.length;
+  const maxStep = circuit.gates.reduce((m, g) => Math.max(m, g.step), 0);
+  const labelW = 92;
+  const colW = 54;
+  const rowH = 40;
+  const padTop = 22;
+  const padRight = 36;
+  const width = Math.max(560, labelW + (maxStep + 1) * colW + padRight);
+  const height = padTop * 2 + Math.max(1, numQ - 1) * rowH + 24;
+
+  const yOf = (q) => padTop + 12 + q * rowH;
+  const xOf = (step) => labelW + step * colW + colW / 2;
+
+  let wires = "";
+  for (let q = 0; q < numQ; q++) {
+    const y = yOf(q);
+    wires += `
+      <text x="${labelW - 12}" y="${y + 4}" text-anchor="end" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="11">${escapeHtml(circuit.qubit_labels[q])}</text>
+      <line x1="${labelW}" y1="${y}" x2="${width - 16}" y2="${y}" stroke="#263859" stroke-width="1.5" />
+    `;
+  }
+
+  let elems = "";
+  for (const g of circuit.gates) {
+    const x = xOf(g.step);
+    const tip = escapeHtml(
+      `${g.label} (${g.name}) | Qubits: ${g.qubits.map((i) => circuit.qubit_labels[i]).join(", ")}${
+        g.params.length ? ` | Params: ${g.params.join(", ")}` : ""
+      } | Step ${g.step}`
+    );
+
+    if (g.name === "barrier") {
+      const y1 = yOf(Math.min(...g.qubits)) - 14;
+      const y2 = yOf(Math.max(...g.qubits)) + 14;
+      elems += `<line x1="${x}" y1="${y1}" x2="${x}" y2="${y2}" stroke="#475569" stroke-width="1.5" stroke-dasharray="4 4" />`;
+      continue;
+    }
+
+    if (g.name === "measure") {
+      const y = yOf(g.qubits[0]);
+      elems += `
+        <g class="gate-node" data-tip="${tip}">
+          <rect x="${x - 16}" y="${y - 14}" width="32" height="28" rx="6" fill="#0f172a" stroke="#f59e0b" stroke-width="1.6" />
+          <path d="M ${x - 8} ${y + 5} A 8 8 0 0 1 ${x + 8} ${y + 5}" fill="none" stroke="#f59e0b" stroke-width="1.5" />
+          <line x1="${x}" y1="${y + 5}" x2="${x + 6}" y2="${y - 6}" stroke="#f59e0b" stroke-width="1.6" />
+          <circle cx="${x}" cy="${y + 5}" r="1.8" fill="#f59e0b" />
+        </g>
+      `;
+      continue;
+    }
+
+    if (g.name === "reset") {
+      const y = yOf(g.qubits[0]);
+      elems += `
+        <g class="gate-node" data-tip="${tip}">
+          <rect x="${x - 16}" y="${y - 13}" width="32" height="26" rx="6" fill="#1e1b4b" stroke="#818cf8" stroke-width="1.4" />
+          <text x="${x}" y="${y + 4}" text-anchor="middle" fill="#e0e7ff" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600">|0⟩</text>
+        </g>
+      `;
+      continue;
+    }
+
+    if (g.name === "swap") {
+      const y1 = yOf(g.qubits[0]);
+      const y2 = yOf(g.qubits[1]);
+      elems += `
+        <g class="gate-node" data-tip="${tip}">
+          <line x1="${x}" y1="${y1}" x2="${x}" y2="${y2}" stroke="#22d3ee" stroke-width="1.8" />
+          ${[y1, y2]
+            .map(
+              (yy) => `
+              <line x1="${x - 6}" y1="${yy - 6}" x2="${x + 6}" y2="${yy + 6}" stroke="#22d3ee" stroke-width="2" />
+              <line x1="${x + 6}" y1="${yy - 6}" x2="${x - 6}" y2="${yy + 6}" stroke="#22d3ee" stroke-width="2" />
+            `
+            )
+            .join("")}
+        </g>
+      `;
+      continue;
+    }
+
+    if (g.name === "cx" || g.name === "ccx" || g.name === "mcx" || g.name === "mcx_gray") {
+      const controls = g.qubits.slice(0, -1);
+      const target = g.qubits[g.qubits.length - 1];
+      const yMin = yOf(Math.min(...g.qubits));
+      const yMax = yOf(Math.max(...g.qubits));
+      const yt = yOf(target);
+      const color = g.name === "cx" ? "#22d3ee" : "#10b981";
+      elems += `
+        <g class="gate-node" data-tip="${tip}">
+          <line x1="${x}" y1="${yMin}" x2="${x}" y2="${yMax}" stroke="${color}" stroke-width="1.8" />
+          ${controls.map((c) => `<circle cx="${x}" cy="${yOf(c)}" r="4.8" fill="${color}" />`).join("")}
+          <circle cx="${x}" cy="${yt}" r="11" fill="#050811" stroke="${color}" stroke-width="1.9" />
+          <line x1="${x - 6}" y1="${yt}" x2="${x + 6}" y2="${yt}" stroke="${color}" stroke-width="1.8" />
+          <line x1="${x}" y1="${yt - 6}" x2="${x}" y2="${yt + 6}" stroke="${color}" stroke-width="1.8" />
+        </g>
+      `;
+      continue;
+    }
+
+    if (g.name === "cp" || g.name === "cz") {
+      const y1 = yOf(g.qubits[0]);
+      const y2 = yOf(g.qubits[1]);
+      const paramLbl = g.params.length ? g.params[0] : "Z";
+      elems += `
+        <g class="gate-node" data-tip="${tip}">
+          <line x1="${x}" y1="${y1}" x2="${x}" y2="${y2}" stroke="#a78bfa" stroke-width="1.8" />
+          <circle cx="${x}" cy="${y1}" r="4.8" fill="#a78bfa" />
+          <rect x="${x - 19}" y="${y2 - 12}" width="38" height="24" rx="5" fill="#1e1538" stroke="#a78bfa" stroke-width="1.5" />
+          <text x="${x}" y="${y2 + 4}" text-anchor="middle" fill="#ede9fe" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="600">${escapeHtml(paramLbl)}</text>
+        </g>
+      `;
+      continue;
+    }
+
+    // Multi-qubit custom unitary (e.g. Shor controlled modular multiplication c-U(a^k))
+    if (g.category === "unitary" && g.qubits.length > 1) {
+      const label = g.label || "U";
+      const isControlledModMul = label.startsWith("c-U");
+      if (isControlledModMul) {
+        const ctrlQ = g.qubits[g.qubits.length - 1];
+        const workQs = g.qubits.slice(0, -1);
+        const yCtrl = yOf(ctrlQ);
+        const yTop = yOf(Math.min(...workQs)) - 15;
+        const yBot = yOf(Math.max(...workQs)) + 15;
+        const yMid = (yTop + yBot) / 2;
+        elems += `
+          <g class="gate-node" data-tip="${tip}">
+            <line x1="${x}" y1="${yCtrl}" x2="${x}" y2="${yTop}" stroke="#a78bfa" stroke-width="2" />
+            <circle cx="${x}" cy="${yCtrl}" r="5" fill="#a78bfa" />
+            <rect x="${x - 22}" y="${yTop}" width="44" height="${yBot - yTop}" rx="7" fill="url(#uGrad)" stroke="#a78bfa" stroke-width="1.6" />
+            <text x="${x}" y="${yMid + 4}" text-anchor="middle" fill="#f5f3ff" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700">${escapeHtml(label.replace("c-", ""))}</text>
+          </g>
+        `;
+      } else {
+        const yTop = yOf(Math.min(...g.qubits)) - 14;
+        const yBot = yOf(Math.max(...g.qubits)) + 14;
+        elems += `
+          <g class="gate-node" data-tip="${tip}">
+            <rect x="${x - 20}" y="${yTop}" width="40" height="${yBot - yTop}" rx="7" fill="#1e1538" stroke="#a78bfa" stroke-width="1.5" />
+            <text x="${x}" y="${(yTop + yBot) / 2 + 4}" text-anchor="middle" fill="#ede9fe" font-family="JetBrains Mono, monospace" font-size="10">${escapeHtml(label.slice(0, 7))}</text>
+          </g>
+        `;
+      }
+      continue;
+    }
+
+    // Standard Single-Qubit Gates (H, X, Y, Z, S, RY, RZ, ...)
+    const y = yOf(g.qubits[0]);
+    const nameL = g.name.toLowerCase();
+    let fill = "#16203a";
+    let stroke = "#60a5fa";
+    let textCol = "#eff6ff";
+    if (nameL === "h") {
+      fill = "#0c2b3c";
+      stroke = "#22d3ee";
+      textCol = "#cffafe";
+    } else if (nameL === "x") {
+      fill = "#2a1228";
+      stroke = "#f43f5e";
+      textCol = "#ffe4e6";
+    } else if (nameL === "z" || nameL === "s" || nameL === "sdg") {
+      fill = "#1e163a";
+      stroke = "#a78bfa";
+      textCol = "#ede9fe";
+    }
+    const shortLbl = g.params.length ? `${g.label}(${g.params[0]})` : g.label;
+    const boxW = shortLbl.length > 3 ? 44 : 30;
+    elems += `
+      <g class="gate-node" data-tip="${tip}">
+        <rect x="${x - boxW / 2}" y="${y - 13}" width="${boxW}" height="26" rx="6" fill="${fill}" stroke="${stroke}" stroke-width="1.6" />
+        <text x="${x}" y="${y + 4}" text-anchor="middle" fill="${textCol}" font-family="JetBrains Mono, monospace" font-size="${shortLbl.length > 5 ? 8.5 : 11}" font-weight="700">${escapeHtml(shortLbl)}</text>
+      </g>
+    `;
+  }
+
+  return `
+    <svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+      <defs>
+        <linearGradient id="uGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#312e81" />
+          <stop offset="100%" stop-color="#1e1b4b" />
+        </linearGradient>
+      </defs>
+      ${wires}
+      ${elems}
+    </svg>
+  `;
+}
+
+function attachSvgTooltips(container) {
+  const tipEl = $("svg-tooltip");
+  container.querySelectorAll(".gate-node").forEach((node) => {
+    node.style.cursor = "pointer";
+    node.addEventListener("mouseenter", (e) => {
+      tipEl.textContent = node.dataset.tip;
+      tipEl.classList.remove("hidden");
+      positionTip(e);
+    });
+    node.addEventListener("mousemove", positionTip);
+    node.addEventListener("mouseleave", () => tipEl.classList.add("hidden"));
+  });
+
+  function positionTip(e) {
+    tipEl.style.left = `${Math.min(window.innerWidth - 290, e.clientX + 14)}px`;
+    tipEl.style.top = `${Math.max(12, e.clientY - 36)}px`;
+  }
+}
+
+/* ============================================================================
+ * 2. INTERACTIVE SVG CHARTS (AMPLITUDE CURVE & PROBABILITY HISTOGRAMS)
+ * ============================================================================ */
+
+function renderAmplitudeChart(container, data) {
+  const w = 540;
+  const h = 230;
+  const pad = { l: 46, r: 20, t: 22, b: 36 };
+  const plotW = w - pad.l - pad.r;
+  const plotH = h - pad.t - pad.b;
+  const maxIter = Math.max(1, data[data.length - 1].iteration);
+
+  const xOf = (it) => pad.l + (it / maxIter) * plotW;
+  const yOf = (p) => pad.t + (1 - Math.min(1, Math.max(0, p))) * plotH;
+
+  let grid = "";
+  for (const v of [0, 0.25, 0.5, 0.75, 1.0]) {
+    const y = yOf(v);
+    grid += `
+      <line x1="${pad.l}" y1="${y}" x2="${w - pad.r}" y2="${y}" stroke="#1e2d4a" stroke-dasharray="3 3" />
+      <text x="${pad.l - 8}" y="${y + 4}" text-anchor="end" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="10">${Math.round(v * 100)}%</text>
+    `;
+  }
+
+  const theoPts = data.map((d) => `${xOf(d.iteration)},${yOf(d.theoretical_probability)}`).join(" ");
+  const simPts = data.map((d) => `${xOf(d.iteration)},${yOf(d.simulated_probability)}`).join(" ");
+
+  const dots = data
+    .map((d) => {
+      const cx = xOf(d.iteration);
+      const cy = yOf(d.simulated_probability);
+      return `
+        <circle cx="${cx}" cy="${cy}" r="4.5" fill="#22d3ee" stroke="#070b14" stroke-width="1.5">
+          <title>Iter ${d.iteration}: Sim ${(d.simulated_probability * 100).toFixed(2)}% | Theory ${(d.theoretical_probability * 100).toFixed(2)}%</title>
+        </circle>
+        <text x="${cx}" y="${h - 12}" text-anchor="middle" fill="#94a3b8" font-family="JetBrains Mono, monospace" font-size="10">${d.iteration}</text>
+      `;
+    })
+    .join("");
+
+  container.innerHTML = `
+    <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}">
+      ${grid}
+      <polyline points="${theoPts}" fill="none" stroke="#a78bfa" stroke-width="2" stroke-dasharray="5 4" />
+      <polyline points="${simPts}" fill="none" stroke="#22d3ee" stroke-width="2.5" />
+      ${dots}
+      <text x="${w / 2}" y="${h - 1}" text-anchor="middle" fill="#64748b" font-size="10" font-family="JetBrains Mono, monospace">Grover Iterations (t)</text>
+      <g transform="translate(${pad.l + 8}, 12)">
+        <line x1="0" y1="0" x2="16" y2="0" stroke="#22d3ee" stroke-width="2.5" />
+        <text x="22" y="3" fill="#cbd5e1" font-size="10" font-family="JetBrains Mono, monospace">Qiskit Simulated</text>
+        <line x1="138" y1="0" x2="154" y2="0" stroke="#a78bfa" stroke-width="2" stroke-dasharray="4 3" />
+        <text x="160" y="3" fill="#cbd5e1" font-size="10" font-family="JetBrains Mono, monospace">Theoretical sin²((2t+1)θ)</text>
+      </g>
+    </svg>
+  `;
+}
+
+function renderBarChart(container, items, { labelKey, valueKey, highlightKey, subLabelKey, xTitle }) {
+  const w = Math.max(540, items.length * 42 + 60);
+  const h = 230;
+  const pad = { l: 46, r: 16, t: 24, b: 56 };
+  const plotW = w - pad.l - pad.r;
+  const plotH = h - pad.t - pad.b;
+  const maxVal = Math.max(0.1, ...items.map((it) => it[valueKey]));
+  const barW = Math.min(34, Math.max(16, (plotW / Math.max(1, items.length)) * 0.64));
+  const stepX = plotW / Math.max(1, items.length);
+
+  let grid = "";
+  for (const frac of [0, 0.25, 0.5, 0.75, 1.0]) {
+    const val = maxVal * frac;
+    const y = pad.t + (1 - frac) * plotH;
+    grid += `
+      <line x1="${pad.l}" y1="${y}" x2="${w - pad.r}" y2="${y}" stroke="#1e2d4a" stroke-dasharray="3 3" />
+      <text x="${pad.l - 7}" y="${y + 4}" text-anchor="end" fill="#64748b" font-family="JetBrains Mono, monospace" font-size="10">${(val * 100).toFixed(0)}%</text>
+    `;
+  }
+
+  let bars = "";
+  items.forEach((it, idx) => {
+    const cx = pad.l + idx * stepX + stepX / 2;
+    const bh = (it[valueKey] / maxVal) * plotH;
+    const y = pad.t + plotH - bh;
+    const isHi = Boolean(it[highlightKey]);
+    const fill = isHi ? "#10b981" : "#38bdf8";
+    const stroke = isHi ? "#6ee7b7" : "#22d3ee";
+    const pct = (it[valueKey] * 100).toFixed(1) + "%";
+    bars += `
+      <g>
+        <rect x="${cx - barW / 2}" y="${y}" width="${barW}" height="${Math.max(2, bh)}" rx="4" fill="${fill}" fill-opacity="${isHi ? 0.88 : 0.45}" stroke="${stroke}" stroke-width="1.2">
+          <title>${escapeHtml(String(it[labelKey]))}: ${pct}${subLabelKey ? ` (${it[subLabelKey]})` : ""}</title>
+        </rect>
+        <text x="${cx}" y="${y - 5}" text-anchor="middle" fill="${isHi ? "#6ee7b7" : "#94a3b8"}" font-family="JetBrains Mono, monospace" font-size="9">${pct}</text>
+        <text x="${cx}" y="${pad.t + plotH + 15}" text-anchor="middle" fill="${isHi ? "#6ee7b7" : "#cbd5e1"}" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="${isHi ? 700 : 400}">${escapeHtml(String(it[labelKey]))}</text>
+        ${
+          subLabelKey
+            ? `<text x="${cx}" y="${pad.t + plotH + 29}" text-anchor="middle" fill="#a78bfa" font-family="JetBrains Mono, monospace" font-size="9">${escapeHtml(String(it[subLabelKey]))}</text>`
+            : ""
+        }
+      </g>
+    `;
+  });
+
+  container.innerHTML = `
+    <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}">
+      ${grid}
+      ${bars}
+      <text x="${w / 2}" y="${h - 6}" text-anchor="middle" fill="#64748b" font-size="10" font-family="JetBrains Mono, monospace">${escapeHtml(xTitle || "")}</text>
+    </svg>
+  `;
+}
+
+/* ============================================================================
+ * 3. 3D-PROJECTED INTERACTIVE BLOCH SPHERE CANVAS RENDERER
+ * ============================================================================ */
+
+function drawBlochSphere(canvasId, coords, accentColor = "#22d3ee") {
+  const canvas = $(canvasId);
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width;
+  const H = canvas.height;
+  const cx = W / 2;
+  const cy = H / 2;
+  const R = 82;
+
+  ctx.clearRect(0, 0, W, H);
+
+  // Isometric-ish 3D projection: x forward-left, y right, z up
+  const proj = (x, y, z) => {
+    const px = cx + R * (y * 0.92 - x * 0.42);
+    const py = cy + R * (-z * 0.95 + x * 0.34);
+    return [px, py];
+  };
+
+  // Subtle sphere glow
+  const grad = ctx.createRadialGradient(cx - 22, cy - 22, 10, cx, cy, R);
+  grad.addColorStop(0, "rgba(34, 211, 238, 0.14)");
+  grad.addColorStop(1, "rgba(15, 23, 42, 0.25)");
+  ctx.beginPath();
+  ctx.arc(cx, cy, R, 0, Math.PI * 2);
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.strokeStyle = "#334155";
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // Equator ellipse (z = 0)
+  ctx.beginPath();
+  for (let i = 0; i <= 72; i++) {
+    const a = (i / 72) * Math.PI * 2;
+    const [px, py] = proj(Math.cos(a), Math.sin(a), 0);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.32)";
+  ctx.setLineDash([3, 3]);
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Prime meridian (y = 0)
+  ctx.beginPath();
+  for (let i = 0; i <= 72; i++) {
+    const a = (i / 72) * Math.PI * 2;
+    const [px, py] = proj(Math.sin(a), 0, Math.cos(a));
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.18)";
+  ctx.stroke();
+
+  // Coordinate axes
+  const drawAxis = (x, y, z, label, col) => {
+    const [x1, y1] = proj(-x, -y, -z);
+    const [x2, y2] = proj(x, y, z);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    const [lx, ly] = proj(x * 1.18, y * 1.18, z * 1.18);
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "11px JetBrains Mono, monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, lx, ly);
+  };
+
+  drawAxis(1, 0, 0, "|+⟩ X", "rgba(148,163,184,0.45)");
+  drawAxis(0, 1, 0, "|+i⟩ Y", "rgba(148,163,184,0.45)");
+  drawAxis(0, 0, 1, "|0⟩ Z", "rgba(148,163,184,0.55)");
+
+  const [lx1, ly1] = proj(0, 0, -1.16);
+  ctx.fillStyle = "#64748b";
+  ctx.fillText("|1⟩", lx1, ly1);
+
+  // State Vector Arrow
+  const [vx, vy] = proj(coords.x, coords.y, coords.z);
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(vx, vy);
+  ctx.strokeStyle = accentColor;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Glowing tip
+  ctx.beginPath();
+  ctx.arc(vx, vy, 5.5, 0, Math.PI * 2);
+  ctx.fillStyle = accentColor;
+  ctx.shadowColor = accentColor;
+  ctx.shadowBlur = 12;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  // Origin dot
+  ctx.beginPath();
+  ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
+  ctx.fillStyle = "#e2e8f0";
+  ctx.fill();
+}
+
+/* ============================================================================
+ * 4. MODULE 1 HANDLERS: SYMMETRIC CIPHER + GROVER'S ALGORITHM
+ * ============================================================================ */
+
+const SAMPLE_CIPHERTEXTS = {
+  qspn: "QSPN1.6.ctr.7.38.16be52febb36d95529143c672ec323fb7988ae97e54aea8e5bc325c8ce56a5fdb13aa834819d00",
+  xor: "12333e3e3f347a293f39283f2e7a2f34363539313f3e7a38237a1d28352c3f287b",
+  caesar: "Haahjr ha khdu dpao xbhuabt jpyjbpaz!",
+};
+
+function initSymmetricModule() {
+  const slider = $("sym-key-bits");
+  const modeSel = $("sym-mode");
+
+  const updateEncryptControls = () => {
+    const mode = modeSel.value;
+    const isQspn = mode === "ctr" || mode === "ecb";
+    $("sym-key-bits-wrap").classList.toggle("hidden", !isQspn);
+    if (isQspn) {
+      const n = Number(slider.value);
+      const space = 1 << n;
+      const iters = Math.max(1, Math.floor((Math.PI / 4) * Math.sqrt(space)));
+      $("sym-key-bits-val").textContent = `${n} bits`;
+      $("sym-keyspace-label").textContent = `${space} keys, ~${iters} iters`;
+      $("sym-key-int").max = space - 1;
+      $("sym-key-int").placeholder = `Auto random (0–${space - 1})`;
+    } else if (mode === "xor_hex") {
+      $("sym-key-int").max = 255;
+      $("sym-key-int").placeholder = "Auto random (1–255)";
+    } else {
+      $("sym-key-int").max = 25;
+      $("sym-key-int").placeholder = "Auto random shift (1–25)";
+    }
+  };
+  slider.addEventListener("input", updateEncryptControls);
+  modeSel.addEventListener("change", updateEncryptControls);
+  updateEncryptControls();
+
+  // Grover Mode Switch: Ciphertext-Only (Paste Any Text) vs Known-Plaintext Pair
+  $("grover-mode-switch").querySelectorAll("[data-gmode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.groverMode = btn.dataset.gmode;
+      $("grover-mode-switch").querySelectorAll("[data-gmode]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.gmode === state.groverMode);
+      });
+      $("grover-coa-inputs").classList.toggle("hidden", state.groverMode !== "coa");
+      $("grover-kpa-inputs").classList.toggle("hidden", state.groverMode !== "kpa");
+      $("btn-grover-attack").innerHTML =
+        state.groverMode === "coa"
+          ? "&#9889; Brute-Force Pasted Ciphertext with Grover's Circuit"
+          : "&#9889; Launch Known-Plaintext Grover Circuit (2n+1 Qubits)";
+    });
+  });
+
+  // Show extra raw Q-SPN options when user selects Q-SPN format and doesn't paste a QSPN1 token
+  const syncRawQspnOpts = () => {
+    const ctype = $("grover-cipher-type").value;
+    const val = $("grover-paste-ct").value.trim();
+    const show = ctype === "qspn" && !val.startsWith("QSPN1.");
+    $("grover-qspn-raw-opts").classList.toggle("hidden", !show);
+  };
+  $("grover-cipher-type").addEventListener("change", syncRawQspnOpts);
+  $("grover-paste-ct").addEventListener("input", syncRawQspnOpts);
+
+  // Sample challenge buttons (test blind cracking with zero plaintext!)
+  document.querySelectorAll("[data-sample]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const kind = btn.dataset.sample;
+      $("grover-paste-ct").value = SAMPLE_CIPHERTEXTS[kind] || "";
+      $("grover-cipher-type").value = "auto";
+      $("grover-crib").value = "";
+      syncRawQspnOpts();
+    });
+  });
+
+  // Encrypt button (supports Q-SPN CTR, Q-SPN ECB, 8-bit XOR Hex, and Caesar Shift)
+  $("btn-sym-encrypt").addEventListener("click", async () => {
+    const btn = $("btn-sym-encrypt");
+    setLoading(btn, true, "Encrypting...");
+    try {
+      const mode = modeSel.value;
+      const rawKey = $("sym-key-int").value.trim();
+      const plaintext = $("sym-plaintext").value;
+
+      if (mode === "ctr" || mode === "ecb") {
+        const res = await apiPost("/api/symmetric/encrypt", {
+          plaintext,
+          key_bits: Number(slider.value),
+          key_int: rawKey === "" ? null : Number(rawKey),
+          mode,
+        });
+        state.symEnc = res;
+        state.symLastCiphertext = res.encrypted_token;
+
+        $("sym-enc-output").classList.remove("hidden");
+        $("sym-out-key").textContent = `${res.key_int} (${res.key_binary} / ${res.key_hex})`;
+        $("sym-out-nonce").textContent = res.mode === "ctr" ? `CTR Nonce ${res.nonce}` : "ECB (No Nonce)";
+        $("sym-out-pair-wrap").classList.remove("hidden");
+        $("sym-out-pair").textContent = `${res.known_plaintext_block} (${res.known_plaintext_binary}) → ${res.known_ciphertext_block} (${res.known_ciphertext_binary})`;
+        $("sym-out-meta").textContent = `${res.block_count} blocks / ${res.original_byte_length} bytes`;
+        $("sym-out-ct").textContent = res.encrypted_token;
+
+        // Pre-fill standalone decryptor & KPA fields
+        $("sym-dec-ct").value = res.encrypted_token;
+        $("sym-dec-key").value = res.key_int;
+        $("grover-known-p").value = res.known_plaintext_block;
+        $("grover-known-c").value = res.known_ciphertext_block;
+        $("sym-dec-result").classList.add("hidden");
+
+        state.symCircuitSource = "cipher";
+        updateSymCircuitToggleUI();
+        setInspectorCircuit("sym", res.circuit);
+      } else {
+        const res = await apiPost("/api/symmetric/encrypt-classic", {
+          plaintext,
+          cipher: mode,
+          key_int: rawKey === "" ? null : Number(rawKey),
+        });
+        state.symEnc = null;
+        const ctOut = mode === "xor_hex" ? res.ciphertext_hex : res.ciphertext_text;
+        state.symLastCiphertext = ctOut;
+
+        $("sym-enc-output").classList.remove("hidden");
+        $("sym-out-key").textContent =
+          mode === "xor_hex"
+            ? `${res.key_int} (${res.key_hex}${res.key_char ? ` '${res.key_char}'` : ""})`
+            : `Shift +${res.key_int} (${res.key_hex})`;
+        $("sym-out-nonce").textContent = mode === "xor_hex" ? "8-bit Single-Byte XOR" : "Caesar Shift (26)";
+        $("sym-out-pair-wrap").classList.add("hidden");
+        $("sym-out-meta").textContent = `${ctOut.length} chars`;
+        $("sym-out-ct").textContent = ctOut;
+
+        $("sym-dec-ct").value = ctOut;
+        $("sym-dec-key").value = res.key_int;
+        $("sym-dec-result").classList.add("hidden");
+      }
+    } catch (err) {
+      alert(`Encryption error: ${err.message}`);
+    } finally {
+      setLoading(btn, false);
+    }
+  });
+
+  $("btn-sym-copy-ct").addEventListener("click", async (e) => {
+    const txt = $("sym-out-ct").textContent.trim();
+    if (!txt || txt === "—") return;
+    await navigator.clipboard.writeText(txt);
+    const orig = e.target.textContent;
+    e.target.textContent = "Copied!";
+    setTimeout(() => (e.target.textContent = orig), 1200);
+  });
+
+  $("btn-sym-send-ct").addEventListener("click", () => {
+    const txt = $("sym-out-ct").textContent.trim();
+    if (!txt || txt === "—") return;
+    // Switch to Ciphertext-Only paste mode and paste ONLY the encrypted string (zero plaintext/key!)
+    state.groverMode = "coa";
+    $("grover-mode-switch").querySelectorAll("[data-gmode]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.gmode === "coa");
+    });
+    $("grover-coa-inputs").classList.remove("hidden");
+    $("grover-kpa-inputs").classList.add("hidden");
+    $("grover-paste-ct").value = txt;
+    $("grover-cipher-type").value = "auto";
+    syncRawQspnOpts();
+    $("grover-paste-ct").focus();
+  });
+
+  // Standalone Decryptor (works on ANY pasted QSPN1 token, XOR hex, raw hex, or Caesar text!)
+  $("btn-sym-decrypt").addEventListener("click", async () => {
+    const ct = $("sym-dec-ct").value.trim();
+    const keyRaw = $("sym-dec-key").value.trim();
+    if (!ct || keyRaw === "") {
+      alert("Paste an encrypted text and enter a key integer to decrypt.");
+      return;
+    }
+    try {
+      const mode = modeSel.value;
+      const cipherType = ct.startsWith("QSPN1.")
+        ? "qspn"
+        : mode === "xor_hex" || mode === "caesar"
+          ? mode
+          : "auto";
+      const res = await apiPost("/api/symmetric/decrypt-pasted", {
+        ciphertext_input: ct,
+        key_int: Number(keyRaw),
+        cipher_type: cipherType,
+        key_bits: Number(slider.value),
+        mode: mode === "ecb" ? "ecb" : "ctr",
+        nonce: state.symEnc ? state.symEnc.nonce : 0,
+      });
+      const box = $("sym-dec-result");
+      box.classList.remove("hidden", "error");
+      box.innerHTML = `<strong>Decrypted Output (Key ${res.key_int} / ${res.mode}):</strong> ${escapeHtml(res.plaintext)}`;
+    } catch (err) {
+      const box = $("sym-dec-result");
+      box.classList.remove("hidden");
+      box.classList.add("error");
+      box.textContent = err.message;
+    }
+  });
+
+  // Grover Brute-Force Attack Button (dispatches Ciphertext-Only OR Known-Plaintext Pair!)
+  $("btn-grover-attack").addEventListener("click", async () => {
+    const btn = $("btn-grover-attack");
+    const customIters = $("grover-iters").value.trim();
+    const shots = Number($("grover-shots").value);
+
+    if (state.groverMode === "coa") {
+      const pasted = $("grover-paste-ct").value.trim();
+      if (!pasted) {
+        alert("Paste any encrypted text (QSPN1 token, XOR hex, raw hex, or Caesar text) or click a Sample button.");
+        return;
+      }
+      setLoading(btn, true, "Running Ciphertext-Only Grover Circuit...");
+      try {
+        const rawNonce = $("grover-raw-nonce").value.trim();
+        const res = await apiPost("/api/symmetric/grover-bruteforce", {
+          ciphertext_input: pasted,
+          cipher_type: $("grover-cipher-type").value,
+          key_bits: Number($("grover-raw-bits").value),
+          mode: $("grover-raw-mode").value,
+          nonce: rawNonce === "" ? null : Number(rawNonce),
+          known_crib: $("grover-crib").value.trim() || null,
+          shots,
+          iterations: customIters === "" ? null : Number(customIters),
+        });
+        state.symGrover = res;
+        renderGroverResults(res, true);
+      } catch (err) {
+        if (String(err.message).includes("404") || String(err.message).includes("Not Found")) {
+          alert("Backend needs a restart: stop run.py (Ctrl+C) and start it again so /api/symmetric/grover-bruteforce loads.");
+        } else {
+          alert(`Grover brute-force error: ${err.message}`);
+        }
+      } finally {
+        setLoading(btn, false);
+      }
+      return;
+    }
+
+    // Known-Plaintext Pair (P0 -> C0) Reversible Q-SPN Oracle mode
+    const kp = $("grover-known-p").value.trim();
+    const kc = $("grover-known-c").value.trim();
+    if (kp === "" || kc === "") {
+      alert("Encrypt a Q-SPN message first or enter a known (P₀, C₀) block pair.");
+      return;
+    }
+    setLoading(btn, true, "Running (2n+1)-Qubit Reversible Grover Oracle...");
+    try {
+      const keyBits = state.symEnc ? state.symEnc.key_bits : Number(slider.value);
+      const res = await apiPost("/api/symmetric/grover-attack", {
+        key_bits: keyBits,
+        known_plaintext_block: Number(kp),
+        known_ciphertext_block: Number(kc),
+        ciphertext_hex: state.symEnc ? state.symEnc.ciphertext_hex : null,
+        nonce: state.symEnc ? state.symEnc.nonce : 0,
+        mode: state.symEnc ? state.symEnc.mode : "ctr",
+        original_byte_length: state.symEnc ? state.symEnc.original_byte_length : null,
+        shots,
+        iterations: customIters === "" ? null : Number(customIters),
+      });
+      state.symGrover = res;
+      renderGroverResults(res, false);
+    } catch (err) {
+      alert(`Grover KPA error: ${err.message}`);
+    } finally {
+      setLoading(btn, false);
+    }
+  });
+
+  function renderGroverResults(res, isCoa) {
+    $("grover-result").classList.remove("hidden");
+    const verdict = $("grover-verdict");
+    verdict.className = `verdict-banner ${res.success ? "success" : "warn"}`;
+
+    if (res.infeasible && res.infeasible_report) {
+      const rep = res.infeasible_report;
+      verdict.className = "verdict-banner danger";
+      verdict.textContent = `POST-QUANTUM / HIGH-BIT CIPHER DETECTED (${rep.cipher_name}) — ${rep.reason}`;
+      $("grover-working-key-full").textContent = `Classical: ${rep.classical_queries} keys  |  Grover Quantum: ${rep.grover_queries} steps  |  ${rep.logical_qubits_needed}`;
+      $("grover-key").textContent = `${rep.key_bits}-bit key`;
+      $("grover-prob").textContent = "Infeasible";
+      $("grover-speedup").textContent = `${rep.grover_queries} vs ${rep.classical_queries}`;
+      $("grover-perf").textContent = `${rep.logical_qubits_needed}`;
+      $("grover-decrypted-box").classList.add("hidden");
+      $("grover-candidates-wrap").classList.add("hidden");
+      $("grover-charts").classList.add("hidden");
+      return;
+    }
+
+    if (isCoa) {
+      if (res.success && res.confidence !== "LOW") {
+        verdict.textContent = `CIPHERTEXT CRACKED (${res.detected_cipher_label} · Confidence: ${res.confidence}) in ${res.iterations_used} Grover iterations!`;
+      } else {
+        verdict.className = "verdict-banner warn";
+        verdict.textContent = `No key in the ${res.keyspace_size}-key ${res.detected_cipher_label} space produced readable plaintext. Supported formats: Q-SPN (3–8 bit token/hex), 8-bit XOR (hex/Base64), or Caesar text. High-bit ciphers (AES-128/256) cannot be brute-forced on a classical simulator.`;
+      }
+      $("grover-working-key-full").textContent = res.winning_key_display;
+    } else {
+      verdict.textContent = res.success
+        ? `KEY CRACKED! Reversible (2n+1)-qubit oracle recovered key ${res.recovered_key_int} (${res.recovered_key_binary}) in ${res.iterations_used} iterations.`
+        : `Oracle ran ${res.iterations_used} iterations — try optimal iterations = ${res.optimal_iterations}.`;
+      $("grover-working-key-full").textContent = `Key ${res.recovered_key_int} (${res.recovered_key_binary} / ${res.recovered_key_hex})`;
+    }
+
+    $("grover-key").textContent = `${res.recovered_key_int} (${res.recovered_key_binary})`;
+    $("grover-prob").textContent = `${(res.top_measured_probability * 100).toFixed(2)}%`;
+    $("grover-speedup").textContent = `${res.quantum_oracle_calls} vs ${res.classical_avg_queries} (${res.speedup_vs_classical_avg}×)`;
+    $("grover-perf").textContent = `${res.num_qubits}q / ${res.elapsed_ms} ms`;
+
+    if (res.decrypted_plaintext !== null && res.decrypted_plaintext !== undefined) {
+      $("grover-decrypted-box").classList.remove("hidden");
+      $("grover-decrypted-text").textContent = res.decrypted_plaintext;
+    } else {
+      $("grover-decrypted-box").classList.add("hidden");
+    }
+
+    // Top measured candidate keys table (shown in Ciphertext-Only mode)
+    if (isCoa && res.top_candidates && res.top_candidates.length > 0) {
+      $("grover-candidates-wrap").classList.remove("hidden");
+      $("grover-candidates-table").innerHTML = `
+        <table class="cand-table">
+          <thead>
+            <tr>
+              <th>Key</th>
+              <th>Prob</th>
+              <th>Score</th>
+              <th>Decrypted Plaintext Preview</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${res.top_candidates
+              .map(
+                (c) => `
+              <tr class="${c.is_winner ? "winner-row" : ""}">
+                <td>${escapeHtml(c.key_display)}</td>
+                <td>${(c.probability * 100).toFixed(1)}%</td>
+                <td>${c.score.toFixed(2)}</td>
+                <td class="preview-cell" title="${escapeHtml(c.plaintext_preview)}">${escapeHtml(c.plaintext_preview)}</td>
+              </tr>
+            `
+              )
+              .join("")}
+          </tbody>
+        </table>
+      `;
+    } else {
+      $("grover-candidates-wrap").classList.add("hidden");
+    }
+
+    $("grover-charts").classList.remove("hidden");
+    renderAmplitudeChart($("grover-amp-chart"), res.amplitude_evolution);
+    renderBarChart($("grover-hist-chart"), res.measurement_distribution, {
+      labelKey: "key_binary",
+      valueKey: "probability",
+      highlightKey: "is_solution",
+      subLabelKey: "key_hex",
+      xTitle: "Measured Key Register States (Green = Grover-Amplified Working Key)",
+    });
+
+    state.symCircuitSource = "grover";
+    updateSymCircuitToggleUI();
+    setInspectorCircuit("sym", res.circuit);
+  }
+
+  $("sym-circuit-source").querySelectorAll("[data-src]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.symCircuitSource = btn.dataset.src;
+      updateSymCircuitToggleUI();
+      if (state.symCircuitSource === "grover" && state.symGrover) {
+        setInspectorCircuit("sym", state.symGrover.circuit);
+      } else if (state.symCircuitSource === "cipher" && state.symEnc) {
+        setInspectorCircuit("sym", state.symEnc.circuit);
+      }
+    });
+  });
+
+  function updateSymCircuitToggleUI() {
+    $("sym-circuit-source").querySelectorAll("[data-src]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.src === state.symCircuitSource);
+    });
+  }
+}
+
+/* ============================================================================
+ * 5. MODULE 2 HANDLERS: BB84 QKD + OTP
+ * ============================================================================ */
+
+function initBB84Module() {
+  $("bb84-qubits").addEventListener("input", (e) => ($("bb84-qubits-val").textContent = e.target.value));
+  $("bb84-threshold").addEventListener("input", (e) => ($("bb84-threshold-val").textContent = `${e.target.value}%`));
+  $("bb84-eve-rate").addEventListener("input", (e) => ($("bb84-eve-rate-val").textContent = `${e.target.value}%`));
+
+  $("bb84-eve-toggle").addEventListener("change", (e) => {
+    const on = e.target.checked;
+    $("bb84-eve-rate").disabled = !on;
+    $("bb84-eve-rate-wrap").classList.toggle("disabled-group", !on);
+  });
+
+  $("btn-bb84-sim").addEventListener("click", async () => {
+    const btn = $("btn-bb84-sim");
+    setLoading(btn, true, "Simulating Photons in Qiskit Aer...");
+    try {
+      const res = await apiPost("/api/bb84/simulate", {
+        num_qubits: Number($("bb84-qubits").value),
+        eve_present: $("bb84-eve-toggle").checked,
+        eve_intercept_rate: Number($("bb84-eve-rate").value) / 100.0,
+        qber_threshold: Number($("bb84-threshold").value) / 100.0,
+      });
+      state.bb84Sim = res;
+
+      $("bb84-summary").classList.remove("hidden");
+      const verdict = $("bb84-verdict");
+      verdict.className = `verdict-banner ${res.eavesdropper_detected ? "danger" : "success"}`;
+      verdict.textContent = res.eavesdropper_detected
+        ? `EAVESDROPPER DETECTED! Measured QBER ${res.qber_percent}% exceeded ${res.qber_threshold_percent}% threshold — quantum channel compromised!`
+        : `QUANTUM CHANNEL SECURE! Measured QBER ${res.qber_percent}% is within ${res.qber_threshold_percent}% threshold (${res.key_length_bits}-bit shared key established).`;
+
+      $("bb84-qber").textContent = `${res.qber_percent}%`;
+      $("bb84-qber").className = `mono ${res.eavesdropper_detected ? "rose-text" : "emerald-text"}`;
+      $("bb84-expected-qber").textContent = `${res.expected_qber_percent}%`;
+      $("bb84-keylen").textContent = `${res.sifted_count} / ${res.key_length_bits} bits`;
+      $("bb84-mismatch").textContent = `${res.final_key_mismatches} bits`;
+      $("bb84-mismatch").className = `mono ${res.final_key_mismatches > 0 ? "rose-text" : "emerald-text"}`;
+
+      $("bb84-alice-key").textContent = res.alice_key_bits || "(too few sifted bits)";
+      $("bb84-bob-key").textContent = res.bob_key_bits || "(too few sifted bits)";
+
+      $("btn-bb84-encrypt").disabled = res.key_length_bits < 4;
+      renderPhotonTable(res.photons, res.eve_present);
+      setInspectorCircuit("bb84", res.circuit);
+    } catch (err) {
+      alert(`BB84 simulation error: ${err.message}`);
+    } finally {
+      setLoading(btn, false);
+    }
+  });
+
+  $("btn-bb84-encrypt").addEventListener("click", async () => {
+    if (!state.bb84Sim) return;
+    const keyChoice = $("bb84-enc-key-choice").value;
+    const keyStr = keyChoice === "alice" ? state.bb84Sim.alice_key_bits : state.bb84Sim.bob_key_bits;
+    try {
+      const res = await apiPost("/api/bb84/encrypt", {
+        plaintext: $("bb84-plaintext").value,
+        key_bits_str: keyStr,
+      });
+      state.bb84Enc = res;
+      $("bb84-enc-output").classList.remove("hidden");
+      $("bb84-scheme-badge").textContent = res.scheme;
+      $("bb84-out-ct").textContent = res.ciphertext_hex;
+      $("bb84-xor-preview").innerHTML = `
+        <div><span class="muted">Plaintext (first 32b): </span><span class="cyan-text">${res.bit_preview.plaintext_bits}</span></div>
+        <div><span class="muted">XOR Keystream:         </span><span class="violet-text">${res.bit_preview.keystream_bits}</span></div>
+        <div><span class="muted">= Ciphertext Bits:     </span><span class="emerald-text">${res.bit_preview.ciphertext_bits}</span></div>
+      `;
+      $("bb84-dec-result").classList.add("hidden");
+    } catch (err) {
+      alert(`BB84 encryption error: ${err.message}`);
+    }
+  });
+
+  $("btn-bb84-decrypt").addEventListener("click", async () => {
+    if (!state.bb84Sim || !state.bb84Enc) return;
+    const keyChoice = $("bb84-dec-key-choice").value;
+    const keyStr = keyChoice === "alice" ? state.bb84Sim.alice_key_bits : state.bb84Sim.bob_key_bits;
+    try {
+      const res = await apiPost("/api/bb84/decrypt", {
+        ciphertext_hex: state.bb84Enc.ciphertext_hex,
+        key_bits_str: keyStr,
+      });
+      const box = $("bb84-dec-result");
+      const ok = res.plaintext === $("bb84-plaintext").value;
+      box.classList.remove("hidden", "error");
+      if (!ok) box.classList.add("error");
+      box.innerHTML = `<strong>${ok ? "Recovered Plaintext:" : "Decryption Corrupted (Eve Induced Key Mismatch!):"}</strong> ${escapeHtml(res.plaintext)}`;
+    } catch (err) {
+      alert(`BB84 decryption error: ${err.message}`);
+    }
+  });
+}
+
+function renderPhotonTable(photons, evePresent) {
+  $("bb84-photons-card").classList.remove("hidden");
+  const shown = photons.slice(0, 32);
+  const roleClass = (p) => {
+    if (p.bit_error) return "cell-error";
+    if (p.role === "final_key") return "cell-key";
+    if (p.role === "qber_sample") return "cell-sample";
+    return "cell-discard";
+  };
+
+  let html = `<table class="photon-table"><thead><tr><th class="row-label">Photon #</th>`;
+  shown.forEach((p) => (html += `<th>${p.index}</th>`));
+  html += `</tr></thead><tbody>`;
+
+  const addRow = (title, fn) => {
+    html += `<tr><td class="row-label">${title}</td>`;
+    shown.forEach((p) => {
+      const { text, cls } = fn(p);
+      html += `<td class="${cls || ""}">${escapeHtml(text)}</td>`;
+    });
+    html += `</tr>`;
+  };
+
+  addRow("Alice Bit", (p) => ({ text: p.alice_bit, cls: roleClass(p) }));
+  addRow("Alice Basis", (p) => ({ text: p.alice_basis === "Z" ? "+ (Z)" : "× (X)", cls: roleClass(p) }));
+  addRow("State Sent", (p) => ({ text: p.state_sent, cls: roleClass(p) }));
+  if (evePresent) {
+    addRow("Eve Intercept", (p) => ({
+      text: p.eve_intercepted ? `${p.eve_basis}:${p.eve_bit}` : "—",
+      cls: p.eve_intercepted ? "cell-eve" : "cell-discard",
+    }));
+  }
+  addRow("Bob Basis", (p) => ({ text: p.bob_basis === "Z" ? "+ (Z)" : "× (X)", cls: roleClass(p) }));
+  addRow("Bob Measured", (p) => ({ text: p.bob_bit, cls: roleClass(p) }));
+  addRow("Status", (p) => ({
+    text: p.bit_error ? "ERR!" : p.role === "final_key" ? "KEY" : p.role === "qber_sample" ? "CHK" : "—",
+    cls: roleClass(p),
+  }));
+
+  html += `</tbody></table>`;
+  if (photons.length > 32) {
+    html += `<div class="muted" style="font-size:0.75rem; margin-top:6px;">Showing first 32 of ${photons.length} simulated photons.</div>`;
+  }
+  $("bb84-photons-table").innerHTML = html;
+}
+
+/* ============================================================================
+ * 6. MODULE 3 HANDLERS: QUANTUM ONE-TIME PAD (QOTP)
+ * ============================================================================ */
+
+function initQOTPModule() {
+  $("qotp-mode-switch").querySelectorAll("[data-qmode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      $("qotp-mode-switch").querySelectorAll("[data-qmode]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.qotpMode = btn.dataset.qmode;
+      $("qotp-state-panel").classList.toggle("hidden", state.qotpMode !== "state");
+      $("qotp-text-panel").classList.toggle("hidden", state.qotpMode !== "text");
+      if (state.qotpMode === "state" && state.qotpStateRes) setInspectorCircuit("qotp", state.qotpStateRes.circuit);
+      if (state.qotpMode === "text" && state.qotpTextRes) setInspectorCircuit("qotp", state.qotpTextRes.circuit);
+    });
+  });
+
+  $("qotp-presets").querySelectorAll("[data-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      $("qotp-presets").querySelectorAll("[data-preset]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.qotpPreset = btn.dataset.preset;
+      $("qotp-custom-angles").classList.toggle("hidden", state.qotpPreset !== "custom");
+      runQOTPState();
+    });
+  });
+
+  $("qotp-theta").addEventListener("input", (e) => {
+    $("qotp-theta-val").textContent = `${Number(e.target.value).toFixed(2)} rad`;
+  });
+  $("qotp-phi").addEventListener("input", (e) => {
+    $("qotp-phi-val").textContent = `${Number(e.target.value).toFixed(2)} rad`;
+  });
+
+  $("btn-qotp-run").addEventListener("click", runQOTPState);
+  $("btn-qotp-wrong").addEventListener("click", () => {
+    $("qotp-dx").checked = !$("qotp-kx").checked;
+    $("qotp-dz").checked = !$("qotp-kz").checked;
+    runQOTPState();
+  });
+  $("btn-qotp-match").addEventListener("click", () => {
+    $("qotp-dx").checked = $("qotp-kx").checked;
+    $("qotp-dz").checked = $("qotp-kz").checked;
+    runQOTPState();
+  });
+
+  $("btn-qotp-text-encrypt").addEventListener("click", async () => {
+    const btn = $("btn-qotp-text-encrypt");
+    setLoading(btn, true, "Encrypting Qubits in Qiskit...");
+    try {
+      const res = await apiPost("/api/qotp/text/encrypt", {
+        plaintext: $("qotp-text-input").value,
+        wrong_key_test: $("qotp-wrong-test").checked,
+      });
+      state.qotpTextRes = res;
+      $("qotp-text-output").classList.remove("hidden");
+      $("qotp-txt-qubits").textContent = `${res.num_qubits_total} qubits (${res.elapsed_ms} ms)`;
+      $("qotp-txt-keybits").textContent = `${res.key_bits_total} bits (2 per qubit)`;
+      $("qotp-txt-key").textContent = res.key_hex;
+      $("qotp-txt-ct").textContent = res.ciphertext_hex;
+
+      $("qotp-dec-ct").value = res.ciphertext_hex;
+      $("qotp-dec-key").value = res.key_hex;
+
+      $("qotp-txt-verify").innerHTML = `
+        <div><strong class="emerald-text">Verified Valid-Key Decryption:</strong> ${escapeHtml(res.verified_decrypted_plaintext)}</div>
+        ${
+          res.wrong_key_plaintext !== null
+            ? `<div style="margin-top:6px;"><strong class="rose-text">Eve's Wrong-Key Decryption:</strong> ${escapeHtml(res.wrong_key_plaintext)}</div>`
+            : ""
+        }
+      `;
+      setInspectorCircuit("qotp", res.circuit);
+    } catch (err) {
+      alert(`QOTP text error: ${err.message}`);
+    } finally {
+      setLoading(btn, false);
+    }
+  });
+
+  $("btn-qotp-text-decrypt").addEventListener("click", async () => {
+    const ct = $("qotp-dec-ct").value.trim();
+    const key = $("qotp-dec-key").value.trim();
+    if (!ct || !key) return;
+    try {
+      const res = await apiPost("/api/qotp/text/decrypt", {
+        ciphertext_hex: ct,
+        key_hex: key,
+        num_bits: (ct.length / 2) * 8,
+      });
+      const box = $("qotp-txt-dec-res");
+      box.classList.remove("hidden", "error");
+      box.innerHTML = `<strong>QOTP Circuit Decrypted Output:</strong> ${escapeHtml(res.plaintext)}`;
+    } catch (err) {
+      const box = $("qotp-txt-dec-res");
+      box.classList.remove("hidden");
+      box.classList.add("error");
+      box.textContent = err.message;
+    }
+  });
+}
+
+async function runQOTPState() {
+  try {
+    const res = await apiPost("/api/qotp/state", {
+      preset: state.qotpPreset,
+      theta: Number($("qotp-theta").value),
+      phi: Number($("qotp-phi").value),
+      key_x: $("qotp-kx").checked ? 1 : 0,
+      key_z: $("qotp-kz").checked ? 1 : 0,
+      decrypt_key_x: $("qotp-dx").checked ? 1 : 0,
+      decrypt_key_z: $("qotp-dz").checked ? 1 : 0,
+    });
+    state.qotpStateRes = res;
+
+    const sp = res.security_proof;
+    const fid = res.decrypted.fidelity_to_original;
+    const fidClass = fid > 0.999 ? "success" : "danger";
+
+    $("qotp-proof-area").innerHTML = `
+      <div class="verdict-banner ${fidClass}">
+        ${
+          fid > 0.999
+            ? `EXACT QUANTUM RECOVERY! Decryption state fidelity = ${fid.toFixed(5)} (Keys match: ${res.encrypt_key.operator} &rarr; ${res.decrypt_key.operator}).`
+            : `STATE CORRUPTED BY WRONG KEY! Decryption state fidelity dropped to ${fid.toFixed(5)} (Encrypt: ${res.encrypt_key.operator}, Decrypt: ${res.decrypt_key.operator}).`
+        }
+      </div>
+      <div class="density-matrix-box">
+        <div>
+          <div class="cyan-text">&rho;<sub>avg</sub> = &frac14;&Sigma; X<sup>a</sup>Z<sup>b</sup>&rho;Z<sup>b</sup>X<sup>a</sup> =</div>
+          <small class="muted">Perfectly Maximally Mixed (I/2)</small>
+        </div>
+        <div class="matrix-grid">
+          <span>${sp.ensemble_density_matrix_real[0][0].toFixed(2)}</span>
+          <span>${sp.ensemble_density_matrix_real[0][1].toFixed(2)}</span>
+          <span>${sp.ensemble_density_matrix_real[1][0].toFixed(2)}</span>
+          <span>${sp.ensemble_density_matrix_real[1][1].toFixed(2)}</span>
+        </div>
+      </div>
+      <div class="kv-grid">
+        <div class="kv"><span>Von Neumann Entropy S(&rho;<sub>avg</sub>)</span><strong class="mono emerald-text">${sp.von_neumann_entropy_bits.toFixed(5)} bit</strong></div>
+        <div class="kv"><span>Trace Distance from I/2</span><strong class="mono cyan-text">${sp.trace_distance_from_maximally_mixed.toFixed(6)}</strong></div>
+        <div class="kv"><span>Encrypted Z-Basis (|0⟩ / |1⟩)</span><strong class="mono">${(res.encrypted.measurements.z_basis["|0⟩"] * 100).toFixed(1)}% / ${(res.encrypted.measurements.z_basis["|1⟩"] * 100).toFixed(1)}%</strong></div>
+        <div class="kv"><span>Encrypted X-Basis (|+⟩ / |-⟩)</span><strong class="mono">${(res.encrypted.measurements.x_basis["|+⟩"] * 100).toFixed(1)}% / ${(res.encrypted.measurements.x_basis["|-⟩"] * 100).toFixed(1)}%</strong></div>
+      </div>
+    `;
+
+    $("qotp-bloch-card").classList.remove("hidden");
+    $("bloch-enc-op").textContent = res.encrypt_key.operator;
+    $("bloch-dec-op").textContent = res.decrypt_key.operator;
+
+    drawBlochSphere("bloch-orig", res.original.bloch, "#22d3ee");
+    drawBlochSphere("bloch-enc", res.encrypted.bloch, "#a78bfa");
+    drawBlochSphere("bloch-dec", res.decrypted.bloch, fid > 0.999 ? "#10b981" : "#f43f5e");
+
+    const fmtC = (b) => `x=${b.x.toFixed(2)}, y=${b.y.toFixed(2)}, z=${b.z.toFixed(2)}`;
+    $("bloch-orig-coords").textContent = `${res.state_label} | ${fmtC(res.original.bloch)}`;
+    $("bloch-enc-coords").textContent = `F=${res.encrypted.fidelity_to_original.toFixed(2)} | ${fmtC(res.encrypted.bloch)}`;
+    $("bloch-dec-coords").textContent = `F=${fid.toFixed(3)} | ${fmtC(res.decrypted.bloch)}`;
+
+    setInspectorCircuit("qotp", res.circuit);
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+/* ============================================================================
+ * 7. MODULE 4 HANDLERS: SMALL-KEY RSA + SHOR'S ALGORITHM
+ * ============================================================================ */
+
+function initRSAModule() {
+  $("rsa-presets").querySelectorAll("[data-p]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      $("rsa-presets").querySelectorAll("[data-p]").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      $("rsa-p").value = btn.dataset.p;
+      $("rsa-q").value = btn.dataset.q;
+      generateRSA();
+    });
+  });
+
+  $("btn-rsa-keygen").addEventListener("click", generateRSA);
+
+  $("btn-rsa-encrypt").addEventListener("click", async () => {
+    if (!state.rsaKeys) await generateRSA();
+    if (!state.rsaKeys) return;
+    try {
+      const res = await apiPost("/api/rsa/encrypt", {
+        plaintext: $("rsa-plaintext").value,
+        e: state.rsaKeys.e,
+        n: state.rsaKeys.n,
+      });
+      state.rsaEnc = res;
+      $("rsa-enc-output").classList.remove("hidden");
+      $("rsa-out-ct").textContent = res.encrypted_token;
+      $("btn-rsa-decrypt").disabled = false;
+      $("rsa-dec-result").classList.add("hidden");
+    } catch (err) {
+      alert(`RSA encryption error: ${err.message}`);
+    }
+  });
+
+  $("btn-rsa-copy-token").addEventListener("click", async (e) => {
+    const txt = $("rsa-out-ct").textContent.trim();
+    if (!txt || txt === "—") return;
+    await navigator.clipboard.writeText(txt);
+    const orig = e.target.textContent;
+    e.target.textContent = "Copied!";
+    setTimeout(() => (e.target.textContent = orig), 1200);
+  });
+
+  $("btn-rsa-send-token").addEventListener("click", () => {
+    const txt = $("rsa-out-ct").textContent.trim();
+    if (!txt || txt === "—") return;
+    $("shor-paste-token").value = txt;
+    $("shor-paste-token").focus();
+  });
+
+  $("btn-rsa-decrypt").addEventListener("click", async () => {
+    if (!state.rsaKeys || !state.rsaEnc) return;
+    try {
+      const res = await apiPost("/api/rsa/decrypt", {
+        ciphertext_blocks: state.rsaEnc.ciphertext_blocks,
+        d: state.rsaKeys.d,
+        n: state.rsaKeys.n,
+        chunk_bits: state.rsaEnc.chunk_bits,
+        original_byte_length: state.rsaEnc.original_byte_length,
+      });
+      const box = $("rsa-dec-result");
+      box.classList.remove("hidden", "error");
+      box.innerHTML = `<strong>Decrypted with Private d=${state.rsaKeys.d}:</strong> ${escapeHtml(res.plaintext)}`;
+    } catch (err) {
+      alert(`RSA decrypt error: ${err.message}`);
+    }
+  });
+
+  $("btn-shor-attack").addEventListener("click", async () => {
+    const btn = $("btn-shor-attack");
+    setLoading(btn, true, "Running Shor QPE + Inverse QFT...");
+    try {
+      const pastedToken = $("shor-paste-token").value.trim();
+      const nVal = Number($("shor-n").value);
+      const eRaw = $("shor-e").value.trim();
+      const aRaw = $("shor-a").value.trim();
+      const matchesEnc = !pastedToken && state.rsaEnc && state.rsaEnc.n === nVal;
+
+      const res = await apiPost("/api/rsa/shor-attack", {
+        n: pastedToken ? null : nVal,
+        e: pastedToken ? null : eRaw === "" ? null : Number(eRaw),
+        a: aRaw === "" ? null : Number(aRaw),
+        shots: Number($("shor-shots").value),
+        encrypted_token: pastedToken || null,
+        ciphertext_blocks: matchesEnc ? state.rsaEnc.ciphertext_blocks : null,
+        chunk_bits: matchesEnc ? state.rsaEnc.chunk_bits : null,
+        original_byte_length: matchesEnc ? state.rsaEnc.original_byte_length : null,
+      });
+      state.shorRes = res;
+
+      $("shor-result").classList.remove("hidden");
+      const verdict = $("shor-verdict");
+      verdict.className = `verdict-banner ${res.success ? "success" : "warn"}`;
+      verdict.textContent = res.success
+        ? `RSA MODULUS FACTORED! Shor's QPE circuit factored N=${res.n} into ${res.recovered_p} × ${res.recovered_q} (base a=${res.a_used}, order r=${res.order_r || "GCD"}).`
+        : `Base a=${res.a_used} did not yield non-trivial factors (order r=${res.order_r || "none"}) — try auto base or another coprime.`;
+
+      $("shor-factors").textContent = res.success ? `${res.recovered_p} × ${res.recovered_q}` : "Not found";
+      $("shor-order").textContent = res.order_r !== null ? `r = ${res.order_r} (a=${res.a_used})` : `GCD shortcut`;
+      $("shor-d").textContent = res.recovered_d !== null ? `d = ${res.recovered_d}` : "—";
+      $("shor-perf").textContent = `${res.total_qubits}q (${res.counting_qubits}+${res.work_qubits}) / ${res.elapsed_ms} ms`;
+
+      if (res.decrypted_plaintext !== null) {
+        $("shor-decrypted-box").classList.remove("hidden");
+        $("shor-decrypted-text").textContent = res.decrypted_plaintext;
+      } else {
+        $("shor-decrypted-box").classList.add("hidden");
+      }
+
+      $("shor-attempts").innerHTML = res.attempts
+        .map(
+          (at, i) => `
+          <div class="attempt-item ${at.success ? "ok" : "retry"}">
+            Attempt #${i + 1} [a=${at.a}, ${at.method}]: ${escapeHtml(at.outcome)}
+          </div>
+        `
+        )
+        .join("");
+
+      if (res.phase_peaks && res.phase_peaks.length > 0) {
+        $("shor-chart-card").classList.remove("hidden");
+        renderBarChart($("shor-phase-chart"), res.phase_peaks.slice(0, 12), {
+          labelKey: "phase",
+          valueKey: "probability",
+          highlightKey: "satisfies_order",
+          subLabelKey: "fraction",
+          xTitle: "Measured QPE Phases φ = m / 2^t & Continued Fractions s/r (Green = Exact Order r)",
+        });
+      }
+
+      setInspectorCircuit("shor", res.circuit);
+    } catch (err) {
+      alert(`Shor attack error: ${err.message}`);
+    } finally {
+      setLoading(btn, false);
+    }
+  });
+}
+
+async function generateRSA() {
+  try {
+    const res = await apiPost("/api/rsa/keygen", {
+      p: Number($("rsa-p").value),
+      q: Number($("rsa-q").value),
+    });
+    state.rsaKeys = res;
+    state.rsaEnc = null;
+    $("rsa-keys-box").classList.remove("hidden");
+    $("rsa-pub").textContent = `(e=${res.e}, N=${res.n})`;
+    $("rsa-priv").textContent = `(d=${res.d}, N=${res.n})`;
+    $("rsa-phi").textContent = `${res.phi}`;
+    $("rsa-chunk").textContent = `${res.chunk_bits} bits/block`;
+    $("shor-n").value = res.n;
+    $("shor-e").value = res.e;
+    $("btn-rsa-decrypt").disabled = true;
+    $("rsa-enc-output").classList.add("hidden");
+  } catch (err) {
+    alert(`RSA keygen error: ${err.message}`);
+  }
+}
+
+/* ============================================================================
+ * 8. TAB NAVIGATION & BOOTSTRAP
+ * ============================================================================ */
+
+function initTabs() {
+  document.querySelectorAll(".nav-tab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      const target = tab.dataset.tab;
+      document.querySelectorAll(".nav-tab").forEach((t) => {
+        t.classList.toggle("active", t === tab);
+        t.setAttribute("aria-selected", t === tab ? "true" : "false");
+      });
+      document.querySelectorAll(".tab-panel").forEach((p) => {
+        p.classList.toggle("active", p.id === `tab-${target}`);
+      });
+      if (target === "qotp" && !state.qotpStateRes) {
+        runQOTPState();
+      }
+      if (target === "rsa" && !state.rsaKeys) {
+        generateRSA();
+      }
+    });
+  });
+}
+
+async function checkHealth() {
+  const pill = $("engine-status");
+  try {
+    const res = await fetch("/api/health");
+    const data = await res.json();
+    pill.classList.add("ready");
+    pill.innerHTML = `<span class="dot"></span><span>Qiskit ${data.qiskit_version} &middot; Aer ${data.qiskit_aer_version} &middot; v2.2</span>`;
+  } catch {
+    pill.innerHTML = `<span class="dot"></span><span>Backend Offline</span>`;
+  }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  initCircuitInspectors();
+  initTabs();
+  initSymmetricModule();
+  initBB84Module();
+  initQOTPModule();
+  initRSAModule();
+  checkHealth();
+});

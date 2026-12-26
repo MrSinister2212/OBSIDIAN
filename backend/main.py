@@ -1,0 +1,326 @@
+"""FastAPI application serving the QuantumEncryptor Lab API and interactive Web UI."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Dict
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+import qiskit
+import qiskit_aer
+
+from backend.quantum.bb84_qkd import bb84_decrypt_text, bb84_encrypt_text, run_bb84_simulation
+from backend.quantum.qotp import run_qotp_state_protocol, run_qotp_text_decrypt, run_qotp_text_encrypt
+from backend.quantum.rsa_shor import generate_rsa_keys, rsa_decrypt_text, rsa_encrypt_text, run_shor_attack
+from backend.quantum.symmetric_grover import (
+    caesar_shift_text,
+    decrypt_message,
+    decrypt_pasted_ciphertext,
+    encrypt_message,
+    run_ciphertext_only_grover_attack,
+    run_grover_attack,
+    xor_encrypt_hex,
+)
+from backend.schemas import (
+    BB84DecryptRequest,
+    BB84EncryptRequest,
+    BB84SimulateRequest,
+    ClassicEncryptRequest,
+    GroverAttackRequest,
+    GroverBruteforceRequest,
+    QOTPDecryptTextRequest,
+    QOTPStateRequest,
+    QOTPTextRequest,
+    RSADecryptRequest,
+    RSAEncryptRequest,
+    RSAKeygenRequest,
+    ShorAttackRequest,
+    StandaloneDecryptRequest,
+    SymmetricDecryptRequest,
+    SymmetricEncryptRequest,
+)
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+FRONTEND_DIR = BASE_DIR / "frontend"
+
+app = FastAPI(
+    title="OBSIDIAN — Quantum Cryptography & Cryptanalysis API",
+    description="Interactive Quantum Cryptography & Quantum Circuit Cryptanalysis Platform powered by Qiskit.",
+    version="2.2.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.middleware("http")
+async def disable_static_cache(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+    return response
+
+
+@app.get("/api/health")
+def health() -> Dict[str, Any]:
+    return {
+        "status": "ok",
+        "qiskit_version": qiskit.__version__,
+        "qiskit_aer_version": qiskit_aer.__version__,
+        "modules": [
+            "symmetric_grover",
+            "bb84_qkd",
+            "qotp",
+            "rsa_shor",
+        ],
+    }
+
+
+# --- Module 1: Symmetric Cipher + Grover's Algorithm ---
+
+@app.post("/api/symmetric/encrypt")
+def api_symmetric_encrypt(req: SymmetricEncryptRequest) -> Dict[str, Any]:
+    try:
+        return encrypt_message(
+            plaintext=req.plaintext,
+            key_bits=req.key_bits,
+            key_int=req.key_int,
+            mode=req.mode,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/symmetric/decrypt")
+def api_symmetric_decrypt(req: SymmetricDecryptRequest) -> Dict[str, Any]:
+    try:
+        return decrypt_message(
+            ciphertext_hex=req.ciphertext_hex,
+            key_bits=req.key_bits,
+            key_int=req.key_int,
+            nonce=req.nonce,
+            mode=req.mode,
+            original_byte_length=req.original_byte_length,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/symmetric/grover-attack")
+def api_grover_attack(req: GroverAttackRequest) -> Dict[str, Any]:
+    try:
+        return run_grover_attack(
+            key_bits=req.key_bits,
+            known_plaintext_block=req.known_plaintext_block,
+            known_ciphertext_block=req.known_ciphertext_block,
+            ciphertext_hex=req.ciphertext_hex,
+            nonce=req.nonce,
+            mode=req.mode,
+            original_byte_length=req.original_byte_length,
+            shots=req.shots,
+            iterations=req.iterations,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/symmetric/grover-bruteforce")
+def api_grover_bruteforce(req: GroverBruteforceRequest) -> Dict[str, Any]:
+    try:
+        return run_ciphertext_only_grover_attack(
+            ciphertext_input=req.ciphertext_input,
+            cipher_type=req.cipher_type,
+            key_bits=req.key_bits,
+            mode=req.mode,
+            nonce=req.nonce,
+            known_crib=req.known_crib,
+            shots=req.shots,
+            iterations=req.iterations,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/symmetric/decrypt-pasted")
+def api_decrypt_pasted(req: StandaloneDecryptRequest) -> Dict[str, Any]:
+    try:
+        return decrypt_pasted_ciphertext(
+            ciphertext_input=req.ciphertext_input,
+            key_int=req.key_int,
+            cipher_type=req.cipher_type,
+            key_bits=req.key_bits,
+            mode=req.mode,
+            nonce=req.nonce,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/symmetric/encrypt-classic")
+def api_encrypt_classic(req: ClassicEncryptRequest) -> Dict[str, Any]:
+    import secrets as _secrets
+
+    try:
+        if req.cipher == "xor_hex":
+            k = req.key_int if req.key_int is not None else (_secrets.randbelow(255) + 1)
+            return xor_encrypt_hex(req.plaintext, k)
+        k = (req.key_int % 26) if req.key_int is not None else (_secrets.randbelow(25) + 1)
+        ct = caesar_shift_text(req.plaintext, k)
+        return {
+            "cipher": "caesar",
+            "key_bits": 5,
+            "key_int": k,
+            "key_binary": format(k, "05b"),
+            "key_hex": f"ROT-{k}",
+            "ciphertext_text": ct,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# --- Module 2: BB84 QKD + OTP ---
+
+@app.post("/api/bb84/simulate")
+def api_bb84_simulate(req: BB84SimulateRequest) -> Dict[str, Any]:
+    try:
+        return run_bb84_simulation(
+            num_qubits=req.num_qubits,
+            eve_present=req.eve_present,
+            eve_intercept_rate=req.eve_intercept_rate,
+            sample_fraction=req.sample_fraction,
+            qber_threshold=req.qber_threshold,
+            seed=req.seed,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/bb84/encrypt")
+def api_bb84_encrypt(req: BB84EncryptRequest) -> Dict[str, Any]:
+    try:
+        return bb84_encrypt_text(plaintext=req.plaintext, key_bits_str=req.key_bits_str)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/bb84/decrypt")
+def api_bb84_decrypt(req: BB84DecryptRequest) -> Dict[str, Any]:
+    try:
+        return bb84_decrypt_text(ciphertext_hex=req.ciphertext_hex, key_bits_str=req.key_bits_str)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# --- Module 3: Quantum One-Time Pad (QOTP) ---
+
+@app.post("/api/qotp/state")
+def api_qotp_state(req: QOTPStateRequest) -> Dict[str, Any]:
+    try:
+        return run_qotp_state_protocol(
+            preset=req.preset,
+            theta=req.theta,
+            phi=req.phi,
+            key_x=req.key_x,
+            key_z=req.key_z,
+            decrypt_key_x=req.decrypt_key_x,
+            decrypt_key_z=req.decrypt_key_z,
+            shots=req.shots,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/qotp/text/encrypt")
+def api_qotp_text_encrypt(req: QOTPTextRequest) -> Dict[str, Any]:
+    try:
+        return run_qotp_text_encrypt(
+            plaintext=req.plaintext,
+            key_hex=req.key_hex,
+            wrong_key_test=req.wrong_key_test,
+            shots=req.shots,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/qotp/text/decrypt")
+def api_qotp_text_decrypt(req: QOTPDecryptTextRequest) -> Dict[str, Any]:
+    try:
+        return run_qotp_text_decrypt(
+            ciphertext_hex=req.ciphertext_hex,
+            key_hex=req.key_hex,
+            num_bits=req.num_bits,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# --- Module 4: Small-Key RSA + Shor's Algorithm ---
+
+@app.post("/api/rsa/keygen")
+def api_rsa_keygen(req: RSAKeygenRequest) -> Dict[str, Any]:
+    try:
+        return generate_rsa_keys(p=req.p, q=req.q, e=req.e)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/rsa/encrypt")
+def api_rsa_encrypt(req: RSAEncryptRequest) -> Dict[str, Any]:
+    try:
+        return rsa_encrypt_text(plaintext=req.plaintext, e=req.e, n=req.n)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/rsa/decrypt")
+def api_rsa_decrypt(req: RSADecryptRequest) -> Dict[str, Any]:
+    try:
+        return rsa_decrypt_text(
+            ciphertext_blocks=req.ciphertext_blocks,
+            d=req.d,
+            n=req.n,
+            chunk_bits=req.chunk_bits,
+            original_byte_length=req.original_byte_length,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/rsa/shor-attack")
+def api_shor_attack(req: ShorAttackRequest) -> Dict[str, Any]:
+    try:
+        return run_shor_attack(
+            n=req.n,
+            e=req.e,
+            a=req.a,
+            shots=req.shots,
+            ciphertext_blocks=req.ciphertext_blocks,
+            chunk_bits=req.chunk_bits,
+            original_byte_length=req.original_byte_length,
+            encrypted_token=req.encrypted_token,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# --- Frontend Static Serving ---
+
+if FRONTEND_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+
+@app.get("/")
+def serve_index() -> FileResponse:
+    index_path = FRONTEND_DIR / "index.html"
+    if not index_path.exists():
+        raise HTTPException(status_code=404, detail="Frontend index.html not found.")
+    return FileResponse(str(index_path))

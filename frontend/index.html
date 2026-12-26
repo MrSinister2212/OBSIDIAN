@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OBSIDIAN — Qiskit Quantum Cryptography &amp; Cryptanalysis Lab</title>
+  <link rel="stylesheet" href="/static/styles.css?v=3" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Telemetry Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-glyph" aria-hidden="true">
+          <svg viewBox="0 0 36 36" width="32" height="32">
+            <circle cx="18" cy="18" r="15" fill="none" stroke="url(#g1)" stroke-width="2" />
+            <ellipse cx="18" cy="18" rx="15" ry="6" fill="none" stroke="#22d3ee" stroke-width="1.3" opacity="0.7" transform="rotate(-32 18 18)" />
+            <ellipse cx="18" cy="18" rx="15" ry="6" fill="none" stroke="#a78bfa" stroke-width="1.3" opacity="0.7" transform="rotate(32 18 18)" />
+            <circle cx="18" cy="18" r="3.5" fill="#22d3ee" />
+            <defs>
+              <linearGradient id="g1" x1="0" y1="0" x2="36" y2="36">
+                <stop offset="0%" stop-color="#22d3ee" />
+                <stop offset="100%" stop-color="#a78bfa" />
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div>
+          <h1>OBSIDIAN <span class="accent">Quantum Lab</span></h1>
+          <p class="subtitle">Qiskit Quantum Cryptography &amp; Circuit-Level Brute-Force Suite</p>
+        </div>
+      </div>
+
+      <div class="status-cluster">
+        <div id="engine-status" class="status-pill">
+          <span class="dot"></span>
+          <span>Connecting to Qiskit Aer...</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Primary Module Navigation -->
+    <nav class="module-nav" role="tablist" aria-label="Cryptography Modules">
+      <button class="nav-tab active" data-tab="symmetric" role="tab" aria-selected="true">
+        <span class="tab-index">01</span>
+        <span class="tab-text">
+          <strong>Symmetric + Grover Brute-Force</strong>
+          <small>Reversible Q-SPN Cipher &amp; O(&radic;N) Oracle</small>
+        </span>
+      </button>
+      <button class="nav-tab" data-tab="bb84" role="tab" aria-selected="false">
+        <span class="tab-index">02</span>
+        <span class="tab-text">
+          <strong>BB84 QKD + OTP</strong>
+          <small>Photon Key Exchange &amp; Eve Detection</small>
+        </span>
+      </button>
+      <button class="nav-tab" data-tab="qotp" role="tab" aria-selected="false">
+        <span class="tab-index">03</span>
+        <span class="tab-text">
+          <strong>Quantum One-Time Pad</strong>
+          <small>Pauli X/Z Qubits &amp; Bloch Spheres</small>
+        </span>
+      </button>
+      <button class="nav-tab" data-tab="rsa" role="tab" aria-selected="false">
+        <span class="tab-index">04</span>
+        <span class="tab-text">
+          <strong>RSA + Shor's Factoring</strong>
+          <small>Quantum Phase Estimation &amp; QFT&dagger;</small>
+        </span>
+      </button>
+    </nav>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+
+      <!-- ================================================================ -->
+      <!-- TAB 1: SYMMETRIC CIPHER + GROVER'S ALGORITHM BRUTE-FORCE         -->
+      <!-- ================================================================ -->
+      <section id="tab-symmetric" class="tab-panel active">
+        <div class="module-banner">
+          <div>
+            <h2>Symmetric Encryptor &amp; Grover's Quantum Brute-Force</h2>
+            <p>
+              Encrypt messages or <strong>paste any encrypted text directly</strong> (Q-SPN token/hex, 8-bit XOR hex, or Caesar text) with <strong>zero plaintext required</strong>.
+              Grover's Qiskit circuit amplifies the valid key in <strong>O(&radic;N)</strong> oracle queries, recovers the exact key that worked, and decrypts the ciphertext.
+            </p>
+          </div>
+          <div class="badge-row">
+            <span class="chip cyan">Ciphertext-Only &amp; KPA Oracles</span>
+            <span class="chip violet">Quadratic O(&radic;N) Speedup</span>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <!-- Encrypt / Standalone Decrypt Panel -->
+          <div class="card">
+            <div class="card-header">
+              <h3>1. Encryptor &amp; Standalone Decryptor</h3>
+              <span class="card-tag">Q-SPN / XOR / Caesar</span>
+            </div>
+
+            <div class="form-group">
+              <label for="sym-plaintext">Plaintext Message</label>
+              <textarea id="sym-plaintext" rows="2">Quantum supremacy breaks symmetric keys faster!</textarea>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group">
+                <label for="sym-mode">Encryption Cipher</label>
+                <select id="sym-mode">
+                  <option value="ctr" selected>Q-SPN Block Cipher (CTR)</option>
+                  <option value="ecb">Q-SPN Block Cipher (ECB)</option>
+                  <option value="xor_hex">Single-Byte XOR (8-bit Hex)</option>
+                  <option value="caesar">Caesar / ROT-N Shift (Text)</option>
+                </select>
+              </div>
+              <div class="form-group" id="sym-key-bits-wrap">
+                <label for="sym-key-bits">Key Size: <strong id="sym-key-bits-val">5 bits</strong> (<span id="sym-keyspace-label">32 keys, ~4 iters</span>)</label>
+                <input id="sym-key-bits" type="range" min="3" max="8" value="5" />
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group">
+                <label for="sym-key-int">Secret Key Integer <small class="muted">(blank = random)</small></label>
+                <input id="sym-key-int" type="number" min="0" max="31" placeholder="Auto random (0–31)" />
+              </div>
+              <div class="form-group align-end">
+                <button id="btn-sym-encrypt" class="btn btn-primary full-width">Encrypt Message</button>
+              </div>
+            </div>
+
+            <!-- Encryption Output -->
+            <div id="sym-enc-output" class="output-box hidden">
+              <div class="kv-grid">
+                <div class="kv"><span>Secret Key</span><strong id="sym-out-key" class="mono cyan-text">—</strong></div>
+                <div class="kv"><span>Nonce / Cipher</span><strong id="sym-out-nonce" class="mono">—</strong></div>
+                <div class="kv" id="sym-out-pair-wrap"><span>Known Pair (P&#8320; &rarr; C&#8320;)</span><strong id="sym-out-pair" class="mono violet-text">—</strong></div>
+                <div class="kv"><span>Payload Size</span><strong id="sym-out-meta" class="mono">—</strong></div>
+              </div>
+              <div class="code-field">
+                <div class="field-action-head">
+                  <label>Encrypted Text / Token (No Key or Plaintext Inside)</label>
+                  <div class="mini-btn-row">
+                    <button id="btn-sym-copy-ct" class="btn btn-secondary btn-xs" type="button">Copy</button>
+                    <button id="btn-sym-send-ct" class="btn btn-danger-outline btn-xs" type="button">Send to Brute-Forcer &rarr;</button>
+                  </div>
+                </div>
+                <code id="sym-out-ct" class="selectable">—</code>
+              </div>
+            </div>
+
+            <!-- Always-Available Standalone Decryptor -->
+            <div class="divider"></div>
+            <div class="sub-header">
+              <h4>Standalone Decryptor</h4>
+              <small class="muted">Paste any encrypted text + test a key</small>
+            </div>
+            <div class="form-group">
+              <textarea id="sym-dec-ct" rows="2" placeholder="Paste QSPN1 token, XOR hex, raw hex, or Caesar ciphertext..."></textarea>
+            </div>
+            <div class="form-row compact">
+              <div class="form-group">
+                <input id="sym-dec-key" type="number" min="0" max="255" placeholder="Key integer (e.g. 42)" />
+              </div>
+              <div class="form-group">
+                <button id="btn-sym-decrypt" class="btn btn-secondary full-width">Decrypt Pasted Text</button>
+              </div>
+            </div>
+            <div id="sym-dec-result" class="inline-result hidden"></div>
+          </div>
+
+          <!-- Grover Brute-Force Attack Panel -->
+          <div class="card card-accent-rose">
+            <div class="card-header">
+              <h3>2. Grover's Quantum Brute-Force Attack</h3>
+              <div class="pill-switch" id="grover-mode-switch">
+                <button class="pill active" data-gmode="coa" type="button">Paste Any Ciphertext</button>
+                <button class="pill" data-gmode="kpa" type="button">Known Pair (P&#8320;&rarr;C&#8320;)</button>
+              </div>
+            </div>
+
+            <!-- Mode A: Ciphertext-Only Brute-Force (DEFAULT) -->
+            <div id="grover-coa-inputs" class="stack-sm">
+              <div class="form-group">
+                <label for="grover-paste-ct">Paste Encrypted Text / Ciphertext <small class="muted">(zero plaintext needed)</small></label>
+                <textarea id="grover-paste-ct" rows="3" placeholder="Paste any QSPN1... token, raw hex, 8-bit XOR hex, or Caesar encrypted text..."></textarea>
+              </div>
+
+              <div class="sample-bar">
+                <span class="muted">Try sample:</span>
+                <button class="preset-btn" type="button" data-sample="qspn">Q-SPN 6-bit Token</button>
+                <button class="preset-btn" type="button" data-sample="xor">8-bit XOR Hex</button>
+                <button class="preset-btn" type="button" data-sample="caesar">Caesar Text</button>
+              </div>
+
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="grover-cipher-type">Cipher Format</label>
+                  <select id="grover-cipher-type">
+                    <option value="auto" selected>Auto-Detect (QSPN1 / XOR Hex / Caesar)</option>
+                    <option value="qspn">Q-SPN Ciphertext (Token or Raw Hex)</option>
+                    <option value="xor_hex">Single-Byte XOR (Hex, 8-bit key)</option>
+                    <option value="caesar">Caesar / ROT-N Shift (Text)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="grover-crib">Expected Word Hint <small class="muted">(optional)</small></label>
+                  <input id="grover-crib" type="text" placeholder="Optional crib (e.g. secret)" />
+                </div>
+              </div>
+
+              <!-- Optional raw Q-SPN hex params (only needed for raw hex without QSPN1 prefix) -->
+              <div id="grover-qspn-raw-opts" class="form-row triple hidden">
+                <div class="form-group">
+                  <label for="grover-raw-bits">Key Bits</label>
+                  <select id="grover-raw-bits">
+                    <option value="3">3 bits</option>
+                    <option value="4">4 bits</option>
+                    <option value="5" selected>5 bits</option>
+                    <option value="6">6 bits</option>
+                    <option value="7">7 bits</option>
+                    <option value="8">8 bits</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="grover-raw-mode">Mode</label>
+                  <select id="grover-raw-mode">
+                    <option value="ctr" selected>CTR</option>
+                    <option value="ecb">ECB</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="grover-raw-nonce">Nonce <small class="muted">(blank=auto)</small></label>
+                  <input id="grover-raw-nonce" type="number" min="0" max="255" placeholder="Auto search" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Mode B: Known-Plaintext Pair Oracle -->
+            <div id="grover-kpa-inputs" class="form-row hidden">
+              <div class="form-group">
+                <label for="grover-known-p">Known Input Block (P&#8320;)</label>
+                <input id="grover-known-p" type="number" min="0" max="255" placeholder="Auto-filled on Q-SPN Encrypt" />
+              </div>
+              <div class="form-group">
+                <label for="grover-known-c">Known Output Block (C&#8320;)</label>
+                <input id="grover-known-c" type="number" min="0" max="255" placeholder="Auto-filled on Q-SPN Encrypt" />
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group">
+                <label for="grover-shots">Simulation Shots</label>
+                <select id="grover-shots">
+                  <option value="256">256 shots</option>
+                  <option value="1024" selected>1024 shots</option>
+                  <option value="2048">2048 shots</option>
+                  <option value="4096">4096 shots</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="grover-iters">Grover Iterations <small class="muted">(blank = optimal)</small></label>
+                <input id="grover-iters" type="number" min="1" max="40" placeholder="Optimal floor(&pi;/4 &middot; &radic;(N/M))" />
+              </div>
+            </div>
+
+            <button id="btn-grover-attack" class="btn btn-danger full-width">
+              &#9889; Brute-Force Pasted Ciphertext with Grover's Circuit
+            </button>
+
+            <div id="grover-result" class="output-box hidden">
+              <div id="grover-verdict" class="verdict-banner success"></div>
+              <div class="working-key-banner" id="grover-working-key-box">
+                <span class="label">KEY THAT WORKED (RECOVERED BY GROVER QUANTUM CIRCUIT)</span>
+                <strong id="grover-working-key-full" class="mono">—</strong>
+              </div>
+              <div id="grover-decrypted-box" class="decrypted-banner hidden">
+                <span class="label">CRACKED &amp; DECRYPTED PLAINTEXT</span>
+                <p id="grover-decrypted-text"></p>
+              </div>
+              <div class="kpi-row">
+                <div class="kpi">
+                  <span>Key (Dec / Bin)</span>
+                  <strong id="grover-key" class="mono emerald-text">—</strong>
+                </div>
+                <div class="kpi">
+                  <span>Quantum Prob</span>
+                  <strong id="grover-prob" class="mono cyan-text">—</strong>
+                </div>
+                <div class="kpi">
+                  <span>Quantum vs Classical</span>
+                  <strong id="grover-speedup" class="mono violet-text">—</strong>
+                </div>
+                <div class="kpi">
+                  <span>Qubits / Time</span>
+                  <strong id="grover-perf" class="mono">—</strong>
+                </div>
+              </div>
+              <div id="grover-candidates-wrap" class="hidden">
+                <div class="sub-header" style="margin-bottom:6px;">
+                  <h4>Top Quantum-Measured Candidate Keys</h4>
+                  <small class="muted">Ranked by quantum measurement &amp; readability</small>
+                </div>
+                <div id="grover-candidates-table" class="cand-table-wrap"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Grover Charts Row -->
+        <div id="grover-charts" class="grid-2 hidden">
+          <div class="card">
+            <div class="card-header">
+              <h3>Amplitude Amplification Evolution</h3>
+              <span class="card-tag">Qiskit Simulated vs. sin&sup2;((2t+1)&theta;)</span>
+            </div>
+            <div id="grover-amp-chart" class="chart-container"></div>
+          </div>
+          <div class="card">
+            <div class="card-header">
+              <h3>Key Register Measurement Distribution</h3>
+              <span class="card-tag">Top Measured Key Candidates</span>
+            </div>
+            <div id="grover-hist-chart" class="chart-container"></div>
+          </div>
+        </div>
+
+        <!-- Symmetric/Grover Circuit Inspector -->
+        <div class="card">
+          <div class="card-header">
+            <div class="circuit-title-group">
+              <h3 id="sym-circuit-title">Quantum Circuit Inspector</h3>
+              <div class="pill-switch" id="sym-circuit-source">
+                <button class="pill active" data-src="grover">Grover Attack Circuit</button>
+                <button class="pill" data-src="cipher">Reversible Cipher Circuit</button>
+              </div>
+            </div>
+            <div class="circuit-actions" data-inspector="sym"></div>
+          </div>
+          <div id="sym-circuit-body" class="circuit-body">
+            <div class="empty-state">Encrypt a message or run Grover's attack to inspect the live Qiskit circuit, ASCII schematic, and OpenQASM 2.0 code.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================ -->
+      <!-- TAB 2: BB84 QUANTUM KEY DISTRIBUTION + OTP                       -->
+      <!-- ================================================================ -->
+      <section id="tab-bb84" class="tab-panel">
+        <div class="module-banner">
+          <div>
+            <h2>BB84 Quantum Key Distribution &amp; Eavesdropper Detection</h2>
+            <p>
+              Simulate individual polarized photons across Z (<code>|0&rangle;, |1&rangle;</code>) and X (<code>|+&rangle;, |-&rangle;</code>) bases in Qiskit.
+              Toggle <strong>Eve's intercept-resend attack</strong> to witness quantum state collapse spike the Quantum Bit Error Rate (QBER) toward <strong>25%</strong>, triggering an automatic key abort.
+            </p>
+          </div>
+          <div class="badge-row">
+            <span class="chip cyan">No-Cloning Theorem</span>
+            <span class="chip emerald">Information-Theoretic QKD</span>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <!-- BB84 Simulation Controls -->
+          <div class="card">
+            <div class="card-header">
+              <h3>1. Quantum Channel Configuration</h3>
+              <span class="card-tag">Alice &rarr; (Eve) &rarr; Bob</span>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group">
+                <label for="bb84-qubits">Photons Transmitted: <strong id="bb84-qubits-val">48</strong></label>
+                <input id="bb84-qubits" type="range" min="16" max="128" step="4" value="48" />
+              </div>
+              <div class="form-group">
+                <label for="bb84-threshold">QBER Abort Threshold: <strong id="bb84-threshold-val">11%</strong></label>
+                <input id="bb84-threshold" type="range" min="5" max="30" step="1" value="11" />
+              </div>
+            </div>
+
+            <div class="eve-control-box">
+              <label class="toggle-label">
+                <input id="bb84-eve-toggle" type="checkbox" />
+                <span class="toggle-switch"></span>
+                <span>
+                  <strong>Activate Eve (Intercept-Resend Eavesdropper)</strong>
+                  <small>Eve intercepts photons, measures in random bases, and resends collapsed states</small>
+                </span>
+              </label>
+
+              <div id="bb84-eve-rate-wrap" class="form-group disabled-group">
+                <label for="bb84-eve-rate">Eve Interception Rate: <strong id="bb84-eve-rate-val">100%</strong></label>
+                <input id="bb84-eve-rate" type="range" min="10" max="100" step="10" value="100" disabled />
+              </div>
+            </div>
+
+            <button id="btn-bb84-sim" class="btn btn-primary full-width">
+              Run BB84 Quantum Key Exchange
+            </button>
+
+            <div id="bb84-summary" class="output-box hidden">
+              <div id="bb84-verdict" class="verdict-banner"></div>
+              <div class="kpi-row">
+                <div class="kpi">
+                  <span>Sample QBER</span>
+                  <strong id="bb84-qber" class="mono">—</strong>
+                </div>
+                <div class="kpi">
+                  <span>Expected QBER</span>
+                  <strong id="bb84-expected-qber" class="mono muted">—</strong>
+                </div>
+                <div class="kpi">
+                  <span>Sifted / Final Key</span>
+                  <strong id="bb84-keylen" class="mono cyan-text">—</strong>
+                </div>
+                <div class="kpi">
+                  <span>Key Mismatches</span>
+                  <strong id="bb84-mismatch" class="mono">—</strong>
+                </div>
+              </div>
+              <div class="code-field">
+                <label>Alice's Final Sifted Key (Binary)</label>
+                <code id="bb84-alice-key" class="selectable">—</code>
+              </div>
+              <div class="code-field">
+                <label>Bob's Final Sifted Key (Binary)</label>
+                <code id="bb84-bob-key" class="selectable">—</code>
+              </div>
+            </div>
+          </div>
+
+          <!-- BB84 Quantum-Key OTP Console -->
+          <div class="card">
+            <div class="card-header">
+              <h3>2. Quantum-Key OTP Encryptor &amp; Decryptor</h3>
+              <span class="card-tag">Vernam / Privacy-Amplified Stream</span>
+            </div>
+
+            <div class="form-group">
+              <label for="bb84-plaintext">Plaintext Message</label>
+              <textarea id="bb84-plaintext" rows="2">Top Secret via BB84 Quantum Key!</textarea>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group">
+                <label for="bb84-enc-key-choice">Encrypt Using</label>
+                <select id="bb84-enc-key-choice">
+                  <option value="alice" selected>Alice's BB84 Key</option>
+                  <option value="bob">Bob's BB84 Key</option>
+                </select>
+              </div>
+              <div class="form-group align-end">
+                <button id="btn-bb84-encrypt" class="btn btn-primary full-width" disabled>Encrypt with BB84 Key</button>
+              </div>
+            </div>
+
+            <div id="bb84-enc-output" class="output-box hidden">
+              <div class="small-badge" id="bb84-scheme-badge">—</div>
+              <div class="code-field">
+                <label>Ciphertext (Hex)</label>
+                <code id="bb84-out-ct" class="selectable">—</code>
+              </div>
+              <div class="bit-xor-preview" id="bb84-xor-preview"></div>
+
+              <div class="divider"></div>
+              <div class="form-row compact">
+                <div class="form-group">
+                  <select id="bb84-dec-key-choice">
+                    <option value="bob" selected>Decrypt with Bob's Key</option>
+                    <option value="alice">Decrypt with Alice's Key</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <button id="btn-bb84-decrypt" class="btn btn-secondary full-width">Decrypt Message</button>
+                </div>
+              </div>
+              <div id="bb84-dec-result" class="inline-result hidden"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Photon Telemetry Strip -->
+        <div id="bb84-photons-card" class="card hidden">
+          <div class="card-header">
+            <h3>Photon-by-Photon Quantum Channel Telemetry</h3>
+            <div class="legend-row">
+              <span class="legend-dot emerald">Final Key</span>
+              <span class="legend-dot cyan">QBER Sample</span>
+              <span class="legend-dot rose">Eve Error</span>
+              <span class="legend-dot muted-dot">Basis Mismatch (Discarded)</span>
+            </div>
+          </div>
+          <div id="bb84-photons-table" class="photon-grid-wrap"></div>
+        </div>
+
+        <!-- BB84 Circuit Inspector -->
+        <div class="card">
+          <div class="card-header">
+            <h3 id="bb84-circuit-title">BB84 Quantum Channel Circuit</h3>
+            <div class="circuit-actions" data-inspector="bb84"></div>
+          </div>
+          <div id="bb84-circuit-body" class="circuit-body">
+            <div class="empty-state">Run a BB84 key exchange to inspect the Qiskit Alice &rarr; Eve &rarr; Bob photon circuit.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================ -->
+      <!-- TAB 3: QUANTUM ONE-TIME PAD (QOTP)                               -->
+      <!-- ================================================================ -->
+      <section id="tab-qotp" class="tab-panel">
+        <div class="module-banner">
+          <div>
+            <h2>Quantum One-Time Pad (QOTP) — Qubit-Level Pauli X/Z Encryption</h2>
+            <p>
+              Encrypt arbitrary quantum states <code>|&psi;&rangle; &rarr; X<sup>a</sup>Z<sup>b</sup>|&psi;&rangle;</code> using a 2-bit classical key <code>(a, b)</code> per qubit.
+              Averaging over all 4 Pauli keys yields the maximally mixed density matrix <code>&rho;<sub>avg</sub> = I/2</code> (von Neumann entropy = 1.0 bit), guaranteeing perfect quantum secrecy.
+            </p>
+          </div>
+          <div class="badge-row">
+            <span class="chip violet">Pauli X/Z Gates</span>
+            <span class="chip cyan">Bloch Sphere Geometry</span>
+          </div>
+        </div>
+
+        <!-- Sub-mode switch -->
+        <div class="submode-bar">
+          <div class="pill-switch large" id="qotp-mode-switch">
+            <button class="pill active" data-qmode="state">Single-Qubit State &amp; Bloch Sphere Lab</button>
+            <button class="pill" data-qmode="text">Multi-Qubit Text QOTP Encryptor</button>
+          </div>
+        </div>
+
+        <!-- QOTP Sub-mode A: Quantum State + Bloch Spheres -->
+        <div id="qotp-state-panel">
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <h3>1. Quantum State &amp; Pauli Keys</h3>
+                <span class="card-tag">X<sup>a</sup> Z<sup>b</sup> |&psi;&rangle;</span>
+              </div>
+
+              <div class="form-group">
+                <label>Input Quantum State Preset</label>
+                <div class="preset-row" id="qotp-presets">
+                  <button class="preset-btn" data-preset="zero">|0&rangle;</button>
+                  <button class="preset-btn" data-preset="one">|1&rangle;</button>
+                  <button class="preset-btn active" data-preset="plus">|+&rangle;</button>
+                  <button class="preset-btn" data-preset="minus">|-&rangle;</button>
+                  <button class="preset-btn" data-preset="plus_i">|+i&rangle;</button>
+                  <button class="preset-btn" data-preset="minus_i">|-i&rangle;</button>
+                  <button class="preset-btn" data-preset="custom">Custom</button>
+                </div>
+              </div>
+
+              <div id="qotp-custom-angles" class="form-row hidden">
+                <div class="form-group">
+                  <label for="qotp-theta">&theta; (Polar): <strong id="qotp-theta-val">1.57 rad</strong></label>
+                  <input id="qotp-theta" type="range" min="0" max="3.14159" step="0.05" value="1.5708" />
+                </div>
+                <div class="form-group">
+                  <label for="qotp-phi">&phi; (Azimuth): <strong id="qotp-phi-val">0.00 rad</strong></label>
+                  <input id="qotp-phi" type="range" min="0" max="6.28318" step="0.05" value="0" />
+                </div>
+              </div>
+
+              <div class="form-row">
+                <div class="form-group">
+                  <label>Encryption Key (a=X, b=Z)</label>
+                  <div class="bit-toggles">
+                    <label class="mini-check"><input id="qotp-kx" type="checkbox" checked /> <span>a (Pauli-X)</span></label>
+                    <label class="mini-check"><input id="qotp-kz" type="checkbox" checked /> <span>b (Pauli-Z)</span></label>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label>Decryption Key (a'=X, b'=Z)</label>
+                  <div class="bit-toggles">
+                    <label class="mini-check"><input id="qotp-dx" type="checkbox" checked /> <span>a' (Pauli-X)</span></label>
+                    <label class="mini-check"><input id="qotp-dz" type="checkbox" checked /> <span>b' (Pauli-Z)</span></label>
+                  </div>
+                </div>
+              </div>
+
+              <div class="btn-row">
+                <button id="btn-qotp-run" class="btn btn-primary">Run QOTP Circuit</button>
+                <button id="btn-qotp-wrong" class="btn btn-danger-outline">Test Wrong Key (Eve)</button>
+                <button id="btn-qotp-match" class="btn btn-secondary">Match Keys</button>
+              </div>
+            </div>
+
+            <!-- Security Proof & Fidelity Card -->
+            <div class="card">
+              <div class="card-header">
+                <h3>2. Quantum Secrecy Proof &amp; Fidelity</h3>
+                <span class="card-tag">Density Matrix Analysis</span>
+              </div>
+              <div id="qotp-proof-area">
+                <div class="empty-state">Run the QOTP circuit to inspect ensemble density matrix mixing, von Neumann entropy, and Z/X basis measurements.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3 Synchronized Bloch Spheres -->
+          <div id="qotp-bloch-card" class="card hidden">
+            <div class="card-header">
+              <h3>Bloch Sphere Evolution: Original &rarr; Encrypted &rarr; Decrypted</h3>
+              <span class="card-tag">3D Quantum State Geometry</span>
+            </div>
+            <div class="bloch-trio">
+              <div class="bloch-slot">
+                <h4>1. Original State |&psi;&rangle;</h4>
+                <canvas id="bloch-orig" width="240" height="240"></canvas>
+                <div id="bloch-orig-coords" class="bloch-meta mono"></div>
+              </div>
+              <div class="bloch-arrow" aria-hidden="true">&rarr;<small id="bloch-enc-op">X Z</small></div>
+              <div class="bloch-slot">
+                <h4>2. Encrypted State</h4>
+                <canvas id="bloch-enc" width="240" height="240"></canvas>
+                <div id="bloch-enc-coords" class="bloch-meta mono"></div>
+              </div>
+              <div class="bloch-arrow" aria-hidden="true">&rarr;<small id="bloch-dec-op">Z X</small></div>
+              <div class="bloch-slot">
+                <h4>3. Decrypted State</h4>
+                <canvas id="bloch-dec" width="240" height="240"></canvas>
+                <div id="bloch-dec-coords" class="bloch-meta mono"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- QOTP Sub-mode B: Multi-Qubit Text QOTP -->
+        <div id="qotp-text-panel" class="hidden">
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-header">
+                <h3>Multi-Qubit Text QOTP Encryptor</h3>
+                <span class="card-tag">Alternating Z/X Qubit Encoding</span>
+              </div>
+              <div class="form-group">
+                <label for="qotp-text-input">Plaintext (max 64 bytes — 8 qubits per byte)</label>
+                <input id="qotp-text-input" type="text" maxlength="64" value="Hello Qubits!" />
+              </div>
+              <div class="form-group">
+                <label class="mini-check">
+                  <input id="qotp-wrong-test" type="checkbox" checked />
+                  <span>Also simulate Eve attempting decryption with inverted Pauli keys</span>
+                </label>
+              </div>
+              <button id="btn-qotp-text-encrypt" class="btn btn-primary full-width">Encrypt Text via QOTP Circuits</button>
+
+              <div id="qotp-text-output" class="output-box hidden">
+                <div class="kv-grid">
+                  <div class="kv"><span>Total Qubits Simulated</span><strong id="qotp-txt-qubits" class="mono cyan-text">—</strong></div>
+                  <div class="kv"><span>Pauli Key Length</span><strong id="qotp-txt-keybits" class="mono violet-text">—</strong></div>
+                </div>
+                <div class="code-field">
+                  <label>2-Bit-Per-Qubit QOTP Key (Hex)</label>
+                  <code id="qotp-txt-key" class="selectable">—</code>
+                </div>
+                <div class="code-field">
+                  <label>Intercepted Channel Measurement Readout (Hex)</label>
+                  <code id="qotp-txt-ct" class="selectable">—</code>
+                </div>
+                <div id="qotp-txt-verify" class="inline-result"></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>QOTP Text Decryptor</h3>
+                <span class="card-tag">Inverse Pauli Z<sup>b</sup>X<sup>a</sup></span>
+              </div>
+              <div class="form-group">
+                <label for="qotp-dec-ct">Ciphertext Hex</label>
+                <input id="qotp-dec-ct" type="text" placeholder="Auto-filled on encrypt" />
+              </div>
+              <div class="form-group">
+                <label for="qotp-dec-key">QOTP Key Hex</label>
+                <input id="qotp-dec-key" type="text" placeholder="Auto-filled on encrypt" />
+              </div>
+              <button id="btn-qotp-text-decrypt" class="btn btn-secondary full-width">Decrypt with QOTP Circuit</button>
+              <div id="qotp-txt-dec-res" class="inline-result hidden"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- QOTP Circuit Inspector -->
+        <div class="card">
+          <div class="card-header">
+            <h3 id="qotp-circuit-title">QOTP Quantum Circuit Inspector</h3>
+            <div class="circuit-actions" data-inspector="qotp"></div>
+          </div>
+          <div id="qotp-circuit-body" class="circuit-body">
+            <div class="empty-state">Run the QOTP state or text protocol to inspect the Qiskit Pauli-X/Z circuit.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================ -->
+      <!-- TAB 4: SMALL-KEY RSA + SHOR'S ALGORITHM FACTORING                -->
+      <!-- ================================================================ -->
+      <section id="tab-rsa" class="tab-panel">
+        <div class="module-banner">
+          <div>
+            <h2>Small-Key RSA &amp; Shor's Algorithm Quantum Period-Finding</h2>
+            <p>
+              Generate an RSA keypair <code>N = p &middot; q</code>, encrypt text into integer blocks <code>c = m<sup>e</sup> mod N</code>,
+              then run a real <strong>Qiskit Quantum Phase Estimation (QPE) + Inverse QFT</strong> circuit to find the multiplicative order <code>r</code>, factor <code>N</code>, recover private key <code>d</code>, and decrypt the message.
+            </p>
+          </div>
+          <div class="badge-row">
+            <span class="chip cyan">Controlled-U Modular Exponentiation</span>
+            <span class="chip violet">Inverse QFT + Continued Fractions</span>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <!-- RSA Keygen & Encryptor -->
+          <div class="card">
+            <div class="card-header">
+              <h3>1. RSA Keypair &amp; Encryptor</h3>
+              <span class="card-tag">Asymmetric Cipher</span>
+            </div>
+
+            <div class="form-group">
+              <label>Quick Semiprime Presets (N = p &times; q)</label>
+              <div class="preset-row" id="rsa-presets">
+                <button class="preset-btn" data-p="3" data-q="5">15 (3&times;5)</button>
+                <button class="preset-btn" data-p="3" data-q="7">21 (3&times;7)</button>
+                <button class="preset-btn" data-p="5" data-q="7">35 (5&times;7)</button>
+                <button class="preset-btn" data-p="5" data-q="11">55 (5&times;11)</button>
+                <button class="preset-btn" data-p="7" data-q="11">77 (7&times;11)</button>
+                <button class="preset-btn active" data-p="11" data-q="13">143 (11&times;13)</button>
+                <button class="preset-btn" data-p="13" data-q="19">247 (13&times;19)</button>
+              </div>
+            </div>
+
+            <div class="form-row triple">
+              <div class="form-group">
+                <label for="rsa-p">Prime p</label>
+                <input id="rsa-p" type="number" value="11" min="3" max="23" />
+              </div>
+              <div class="form-group">
+                <label for="rsa-q">Prime q</label>
+                <input id="rsa-q" type="number" value="13" min="3" max="23" />
+              </div>
+              <div class="form-group align-end">
+                <button id="btn-rsa-keygen" class="btn btn-secondary full-width">Generate Keys</button>
+              </div>
+            </div>
+
+            <div id="rsa-keys-box" class="kv-grid hidden">
+              <div class="kv"><span>Public Key (e, N)</span><strong id="rsa-pub" class="mono cyan-text">—</strong></div>
+              <div class="kv"><span>Private Key (d, N)</span><strong id="rsa-priv" class="mono rose-text">—</strong></div>
+              <div class="kv"><span>&phi;(N) = (p-1)(q-1)</span><strong id="rsa-phi" class="mono">—</strong></div>
+              <div class="kv"><span>Block Chunk Size</span><strong id="rsa-chunk" class="mono">—</strong></div>
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="form-group">
+              <label for="rsa-plaintext">Plaintext to Encrypt with Public Key (e, N)</label>
+              <input id="rsa-plaintext" type="text" value="RSA broken by Shor!" />
+            </div>
+            <div class="btn-row">
+              <button id="btn-rsa-encrypt" class="btn btn-primary">Encrypt with Public Key</button>
+              <button id="btn-rsa-decrypt" class="btn btn-secondary" disabled>Decrypt with Private d</button>
+            </div>
+
+            <div id="rsa-enc-output" class="output-box hidden">
+              <div class="code-field">
+                <div class="field-action-head">
+                  <label>Copyable Encrypted RSA Token (Public N, e + Ciphertext Only)</label>
+                  <div class="mini-btn-row">
+                    <button id="btn-rsa-copy-token" class="btn btn-secondary btn-xs" type="button">Copy</button>
+                    <button id="btn-rsa-send-token" class="btn btn-danger-outline btn-xs" type="button">Send to Shor &rarr;</button>
+                  </div>
+                </div>
+                <code id="rsa-out-ct" class="selectable">—</code>
+              </div>
+              <div id="rsa-dec-result" class="inline-result hidden"></div>
+            </div>
+          </div>
+
+          <!-- Shor's Quantum Factoring Attack -->
+          <div class="card card-accent-rose">
+            <div class="card-header">
+              <h3>2. Shor's Quantum Factoring Attack</h3>
+              <span class="card-tag danger">Exponential Speedup</span>
+            </div>
+
+            <div class="form-group">
+              <label for="shor-paste-token">Paste Encrypted RSA Token (<code>RSA1...</code>) <small class="muted">(optional — cracks pasted ciphertext directly)</small></label>
+              <textarea id="shor-paste-token" rows="2" placeholder="Paste an RSA1.<N>.<e>.<bits>.<len>.<blocks> token, or enter N &amp; e below..."></textarea>
+            </div>
+
+            <div class="form-row triple">
+              <div class="form-group">
+                <label for="shor-n">Target Modulus N</label>
+                <input id="shor-n" type="number" value="143" min="15" max="247" />
+              </div>
+              <div class="form-group">
+                <label for="shor-e">Public Exponent e</label>
+                <input id="shor-e" type="number" value="7" min="3" />
+              </div>
+              <div class="form-group">
+                <label for="shor-a">Base a <small class="muted">(blank=auto)</small></label>
+                <input id="shor-a" type="number" min="2" max="246" placeholder="Auto coprime" />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="shor-shots">QPE Simulation Shots</label>
+              <select id="shor-shots">
+                <option value="256">256 shots</option>
+                <option value="1024" selected>1024 shots</option>
+                <option value="2048">2048 shots</option>
+              </select>
+            </div>
+
+            <button id="btn-shor-attack" class="btn btn-danger full-width">
+              &#9889; Launch Shor's QPE Factoring Circuit
+            </button>
+
+            <div id="shor-result" class="output-box hidden">
+              <div id="shor-verdict" class="verdict-banner"></div>
+              <div class="kpi-row">
+                <div class="kpi">
+                  <span>Factors (p &times; q)</span>
+                  <strong id="shor-factors" class="mono emerald-text">—</strong>
+                </div>
+                <div class="kpi">
+                  <span>Quantum Order r</span>
+                  <strong id="shor-order" class="mono cyan-text">—</strong>
+                </div>
+                <div class="kpi">
+                  <span>Cracked Private d</span>
+                  <strong id="shor-d" class="mono rose-text">—</strong>
+                </div>
+                <div class="kpi">
+                  <span>Qubits / Time</span>
+                  <strong id="shor-perf" class="mono">—</strong>
+                </div>
+              </div>
+              <div id="shor-decrypted-box" class="decrypted-banner hidden">
+                <span class="label">AUTO-DECRYPTED INTERCEPTED RSA MESSAGE</span>
+                <p id="shor-decrypted-text"></p>
+              </div>
+              <div id="shor-attempts" class="attempt-log"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Shor Phase Spectrum Chart -->
+        <div id="shor-chart-card" class="card hidden">
+          <div class="card-header">
+            <h3>QPE Phase Measurement Spectrum &amp; Continued Fractions (s / r)</h3>
+            <span class="card-tag">Inverse QFT Output Peaks</span>
+          </div>
+          <div id="shor-phase-chart" class="chart-container"></div>
+        </div>
+
+        <!-- Shor Circuit Inspector -->
+        <div class="card">
+          <div class="card-header">
+            <h3 id="shor-circuit-title">Shor's Quantum Phase Estimation Circuit</h3>
+            <div class="circuit-actions" data-inspector="shor"></div>
+          </div>
+          <div id="shor-circuit-body" class="circuit-body">
+            <div class="empty-state">Run Shor's factoring attack to inspect the Qiskit controlled modular exponentiation &amp; Inverse QFT circuit.</div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Global Hover Tooltip for Interactive SVG Circuit Gates -->
+  <div id="svg-tooltip" class="svg-tooltip hidden"></div>
+
+  <script src="/static/app.js?v=4"></script>
+</body>
+</html>

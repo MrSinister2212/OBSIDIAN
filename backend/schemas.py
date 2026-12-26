@@ -1,0 +1,166 @@
+"""Pydantic request and response schemas for the QuantumEncryptor API."""
+
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, Field
+
+
+# --- Shared Circuit Serialization ---
+
+class CircuitGate(BaseModel):
+    step: int
+    name: str
+    label: str
+    qubits: List[int]
+    clbits: List[int] = Field(default_factory=list)
+    params: List[str] = Field(default_factory=list)
+    category: str = "single"  # single, control, multi, measure, barrier, unitary, reset
+
+
+class CircuitRepresentation(BaseModel):
+    name: str
+    num_qubits: int
+    num_clbits: int
+    depth: int
+    gate_count: int
+    qubit_labels: List[str]
+    gates: List[CircuitGate]
+    ascii_diagram: str
+    qasm: str
+    truncated: bool = False
+    note: Optional[str] = None
+
+
+# --- Module 1: Symmetric Cipher + Grover's Brute-Force ---
+
+class SymmetricEncryptRequest(BaseModel):
+    plaintext: str = Field(..., min_length=1, max_length=2000)
+    key_bits: int = Field(4, ge=3, le=8, description="Key length in bits (3-8 for real-time quantum simulation)")
+    key_int: Optional[int] = Field(None, ge=0, description="Optional integer key in [0, 2^key_bits - 1]")
+    mode: str = Field("ctr", pattern="^(ecb|ctr)$")
+
+
+class SymmetricDecryptRequest(BaseModel):
+    ciphertext_hex: str = Field(..., min_length=2)
+    key_bits: int = Field(4, ge=3, le=8)
+    key_int: int = Field(..., ge=0)
+    nonce: int = Field(0, ge=0)
+    mode: str = Field("ctr", pattern="^(ecb|ctr)$")
+    original_byte_length: int = Field(..., ge=1)
+
+
+class GroverAttackRequest(BaseModel):
+    key_bits: int = Field(4, ge=3, le=8)
+    known_plaintext_block: int = Field(..., ge=0)
+    known_ciphertext_block: int = Field(..., ge=0)
+    ciphertext_hex: Optional[str] = None
+    nonce: int = Field(0, ge=0)
+    mode: str = Field("ctr", pattern="^(ecb|ctr)$")
+    original_byte_length: Optional[int] = None
+    shots: int = Field(1024, ge=64, le=8192)
+    iterations: Optional[int] = Field(None, ge=1, le=30, description="Custom Grover iterations (defaults to optimal)")
+
+
+class GroverBruteforceRequest(BaseModel):
+    ciphertext_input: str = Field(..., min_length=2, max_length=8000)
+    cipher_type: str = Field("auto", pattern="^(auto|qspn|xor_hex|caesar)$")
+    key_bits: int = Field(5, ge=3, le=8)
+    mode: str = Field("ctr", pattern="^(ecb|ctr)$")
+    nonce: Optional[int] = Field(None, ge=0)
+    known_crib: Optional[str] = Field(None, max_length=128)
+    shots: int = Field(1024, ge=64, le=8192)
+    iterations: Optional[int] = Field(None, ge=1, le=40)
+
+
+class StandaloneDecryptRequest(BaseModel):
+    ciphertext_input: str = Field(..., min_length=1, max_length=8000)
+    key_int: int = Field(..., ge=0, le=255)
+    cipher_type: str = Field("auto", pattern="^(auto|qspn|xor_hex|caesar)$")
+    key_bits: int = Field(5, ge=3, le=8)
+    mode: str = Field("ctr", pattern="^(ecb|ctr)$")
+    nonce: int = Field(0, ge=0)
+
+
+class ClassicEncryptRequest(BaseModel):
+    plaintext: str = Field(..., min_length=1, max_length=2000)
+    cipher: str = Field(..., pattern="^(xor_hex|caesar)$")
+    key_int: Optional[int] = Field(None, ge=0, le=255)
+
+
+# --- Module 2: BB84 Quantum Key Distribution + OTP ---
+
+class BB84SimulateRequest(BaseModel):
+    num_qubits: int = Field(32, ge=8, le=128)
+    eve_present: bool = Field(False)
+    eve_intercept_rate: float = Field(1.0, ge=0.0, le=1.0)
+    sample_fraction: float = Field(0.25, ge=0.1, le=0.5)
+    qber_threshold: float = Field(0.11, ge=0.01, le=0.5)
+    seed: Optional[int] = None
+
+
+class BB84EncryptRequest(BaseModel):
+    plaintext: str = Field(..., min_length=1, max_length=2000)
+    key_bits_str: str = Field(..., min_length=4, pattern="^[01]+$")
+
+
+class BB84DecryptRequest(BaseModel):
+    ciphertext_hex: str = Field(..., min_length=2)
+    key_bits_str: str = Field(..., min_length=4, pattern="^[01]+$")
+
+
+# --- Module 3: Quantum One-Time Pad (QOTP) ---
+
+class QOTPStateRequest(BaseModel):
+    preset: str = Field("plus", pattern="^(zero|one|plus|minus|plus_i|minus_i|custom)$")
+    theta: float = Field(1.57079632679, ge=0.0, le=3.14159265359)
+    phi: float = Field(0.0, ge=0.0, le=6.28318530718)
+    key_x: Optional[int] = Field(None, ge=0, le=1)
+    key_z: Optional[int] = Field(None, ge=0, le=1)
+    decrypt_key_x: Optional[int] = Field(None, ge=0, le=1)
+    decrypt_key_z: Optional[int] = Field(None, ge=0, le=1)
+    shots: int = Field(1024, ge=64, le=8192)
+
+
+class QOTPTextRequest(BaseModel):
+    plaintext: str = Field(..., min_length=1, max_length=64)
+    key_hex: Optional[str] = None
+    wrong_key_test: bool = Field(False)
+    shots: int = Field(512, ge=32, le=4096)
+
+
+class QOTPDecryptTextRequest(BaseModel):
+    ciphertext_hex: str = Field(..., min_length=2)
+    key_hex: str = Field(..., min_length=2)
+    num_bits: int = Field(..., ge=1)
+
+
+# --- Module 4: Small-Key RSA + Shor's Factoring Circuit ---
+
+class RSAKeygenRequest(BaseModel):
+    p: int = Field(11, ge=3, le=23)
+    q: int = Field(13, ge=3, le=23)
+    e: Optional[int] = Field(None, ge=3)
+
+
+class RSAEncryptRequest(BaseModel):
+    plaintext: str = Field(..., min_length=1, max_length=500)
+    e: int = Field(..., ge=3)
+    n: int = Field(..., ge=15)
+
+
+class RSADecryptRequest(BaseModel):
+    ciphertext_blocks: List[int] = Field(..., min_length=1)
+    d: int = Field(..., ge=1)
+    n: int = Field(..., ge=15)
+    chunk_bits: int = Field(..., ge=3, le=8)
+    original_byte_length: int = Field(..., ge=1)
+
+
+class ShorAttackRequest(BaseModel):
+    n: Optional[int] = Field(None, ge=15, le=247)
+    e: Optional[int] = Field(None, ge=3)
+    a: Optional[int] = Field(None, ge=2)
+    shots: int = Field(1024, ge=64, le=8192)
+    ciphertext_blocks: Optional[List[int]] = None
+    chunk_bits: Optional[int] = None
+    original_byte_length: Optional[int] = None
+    encrypted_token: Optional[str] = None
