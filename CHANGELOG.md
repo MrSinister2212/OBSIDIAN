@@ -2,6 +2,24 @@
 
 All notable upgrades and changes to **OBSIDIAN** are documented in this file.
 
+## [v2.4.0] — Upgrade #5: 6-Qubit Qiskit QNN Classifier & Recursive Multi-Layer Onion Peeler
+
+### Added
+- **6-Qubit Variational Quantum Neural Network (QNN)** (`backend/quantum/qnn_classifier.py`, `backend/quantum/qnn_weights.json`):
+  - Angle + CZ ring Feature Map encoding 6 normalized cryptographic statistics (Shannon entropy, Index of Coincidence, bigram readability, hex/block format, Base64/wrapper signature, polyalphabetic periodicity).
+  - 3-layer trainable Variational Ansatz (`36` learned `RY`/`RZ` rotation angles + `CNOT` rings + data re-uploading) measuring 12 Pauli-Z/ZZ quantum observables across **7 cipher classes** (`plaintext`, `caesar`, `vigenere`, `xor_single`, `xor_repeating`, `encoding`, `qspn_block`).
+  - Trained via the exact **Quantum Parameter-Shift Rule** + SciPy `L-BFGS-B` (**94.6% train / 96.4% validation accuracy**, exact `3.3e-16` match with Qiskit `Statevector`).
+- **Multi-Layer Encryption Stack Builder & Recursive QNN + Grover Onion Peeler** (`backend/quantum/multilayer_peeler.py`):
+  - Stack 1–5 encryption/encoding layers (`caesar`, `vigenere`, `xor_single`, `xor_repeating`, `qspn`, `base64`, `hex`).
+  - Recursively classifies each outer layer with the 6-qubit QNN, runs QNN-aware intermediate Grover crackers (capable of peeling XOR/Repeating-XOR even when wrapping Vigenère, Caesar, or Q-SPN tokens!), and loops until the QNN confirms Plaintext.
+- **Tab 5 Interactive Dashboard (`v2.4 QNN`)**, APIs & Favicon (`obsidian_vector.svg`):
+  - Added Tab 5 (`05 QNN + Multi-Layer`) with interactive Layer Stack Builder, Recursive Onion-Peeling Timeline, Live Parameter-Shift Retrain Lab with loss/accuracy SVG curves, 7×7 Validation Confusion Matrix heatmap, live 7-class quantum probability bars, and live 6-qubit QNN SVG/ASCII/OpenQASM circuit inspector.
+  - Added FastAPI endpoints `/api/qnn/status`, `/api/qnn/train`, `/api/qnn/classify`, `/api/qnn/multilayer/encrypt`, `/api/qnn/multilayer/crack`, and `/favicon.svg` serving `obsidian_vector.svg`.
+- **Tests**:
+  - Added unit and API integration tests for the 6-qubit QNN classifier, parameter-shift retraining, multi-layer stack builder, recursive onion peeling (3-layer and 4-layer stacks), and `/favicon.svg` (`tests/test_qnn_multilayer.py`, `tests/test_api.py` — **36/36 tests passing**).
+
+---
+
 ## [v2.3.0] — Upgrade #1: 16-Bit Grover + Multi-Byte XOR & Vigenère Quantum Cracking
 
 ### Added

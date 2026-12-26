@@ -4,7 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>OBSIDIAN — Qiskit Quantum Cryptography &amp; Cryptanalysis Lab</title>
-  <link rel="stylesheet" href="/static/styles.css?v=5" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=1" />
+  <link rel="shortcut icon" type="image/svg+xml" href="/favicon.svg?v=1" />
+  <link rel="stylesheet" href="/static/styles.css?v=6" />
 </head>
 <body>
   <div class="app-shell">
@@ -67,6 +69,13 @@
         <span class="tab-text">
           <strong>RSA + Shor's Factoring</strong>
           <small>Quantum Phase Estimation &amp; QFT&dagger;</small>
+        </span>
+      </button>
+      <button class="nav-tab" data-tab="qnn" role="tab" aria-selected="false">
+        <span class="tab-index">05</span>
+        <span class="tab-text">
+          <strong>QNN + Multi-Layer</strong>
+          <small>6-Qubit VQC &amp; Onion Peeler</small>
         </span>
       </button>
     </nav>
@@ -903,12 +912,224 @@
         </div>
       </section>
 
+      <!-- ================================================================ -->
+      <!-- TAB 5: 6-QUBIT QNN CLASSIFIER & MULTI-LAYER ONION PEELER         -->
+      <!-- ================================================================ -->
+      <section id="tab-qnn" class="tab-panel">
+        <div class="module-banner">
+          <div>
+            <h2>6-Qubit Variational QNN Classifier &amp; Multi-Layer Quantum Onion Peeler</h2>
+            <p>
+              A real <strong>6-qubit Qiskit Parameterized Quantum Circuit</strong> (<code>RY/CZ</code> feature map + 3 trainable <code>RY/RZ + CNOT</code> variational layers, trained via the exact <strong>Quantum Parameter-Shift Rule</strong> across 7 cipher classes) identifies each encryption layer and recursively orchestrates Grover circuits to peel nested 2–4 layer ciphertexts back to plaintext.
+            </p>
+          </div>
+          <div class="badge-row">
+            <span class="chip violet">6-Qubit Qiskit PQC (36 Angles)</span>
+            <span class="chip cyan">Recursive QNN + Grover Peeler</span>
+          </div>
+        </div>
+
+        <!-- Row 1: Multi-Layer Stack Builder & Recursive Onion Peeler -->
+        <div class="grid-2">
+          <!-- 1. Multi-Layer Stack Builder -->
+          <div class="card">
+            <div class="card-header">
+              <h3>1. Multi-Layer Encryption Stack Builder</h3>
+              <span class="card-tag">Stack 2–4 Layers</span>
+            </div>
+
+            <div class="form-group">
+              <label for="ml-plaintext">Plaintext Message</label>
+              <textarea id="ml-plaintext" rows="2">Quantum neural networks identify nested encryption layers and guide Grover circuits to peel every layer!</textarea>
+            </div>
+
+            <div class="sample-bar">
+              <span class="muted">Stack presets:</span>
+              <button class="preset-btn" type="button" data-ml-preset="deep4">4-Layer Deep Quantum</button>
+              <button class="preset-btn" type="button" data-ml-preset="vig3">Vig &rarr; XOR &rarr; B64</button>
+              <button class="preset-btn" type="button" data-ml-preset="qspn3">Q-SPN &rarr; XOR &rarr; B64</button>
+              <button class="preset-btn" type="button" data-ml-preset="rep3">Vig &rarr; RepXOR &rarr; B64</button>
+            </div>
+
+            <div id="ml-layers-list" class="stack-sm"></div>
+
+            <div class="btn-row">
+              <button id="btn-ml-add-layer" class="btn btn-secondary" type="button">+ Add Layer</button>
+              <button id="btn-ml-encrypt" class="btn btn-primary" type="button" style="flex:1;">Build Multi-Layer Ciphertext</button>
+            </div>
+
+            <div id="ml-enc-output" class="output-box hidden">
+              <div class="code-field">
+                <div class="field-action-head">
+                  <label>Final Nested Multi-Layer Ciphertext</label>
+                  <div class="mini-btn-row">
+                    <button id="btn-ml-copy-ct" class="btn btn-secondary btn-xs" type="button">Copy</button>
+                    <button id="btn-ml-send-ct" class="btn btn-danger-outline btn-xs" type="button">Send to QNN Peeler &rarr;</button>
+                  </div>
+                </div>
+                <code id="ml-out-ct" class="selectable">—</code>
+              </div>
+              <div id="ml-enc-trace" class="attempt-log"></div>
+            </div>
+          </div>
+
+          <!-- 2. Recursive QNN + Grover Onion Peeler -->
+          <div class="card card-accent-rose">
+            <div class="card-header">
+              <h3>2. Recursive QNN + Grover Onion Peeler</h3>
+              <span class="card-tag danger">Auto Multi-Layer Crack</span>
+            </div>
+
+            <div class="form-group">
+              <label for="qnn-paste-ct">Paste Any Single- or Multi-Layer Encrypted Text <small class="muted">(zero keys or plaintext needed)</small></label>
+              <textarea id="qnn-paste-ct" rows="3" placeholder="Paste any multi-layered ciphertext (e.g. Base64 → XOR → Q-SPN → Caesar) or click a sample below..."></textarea>
+            </div>
+
+            <div class="sample-bar">
+              <span class="muted">Try multi-layer sample:</span>
+              <button class="preset-btn" type="button" data-qnn-sample="ml4">4-Layer Onion</button>
+              <button class="preset-btn" type="button" data-qnn-sample="ml3_vig">Vig &rarr; XOR &rarr; B64</button>
+              <button class="preset-btn" type="button" data-qnn-sample="ml3_rep">Vig &rarr; RepXOR &rarr; B64</button>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group">
+                <label for="qnn-max-layers">Max Peel Depth</label>
+                <select id="qnn-max-layers">
+                  <option value="3">Up to 3 layers</option>
+                  <option value="5" selected>Up to 5 layers</option>
+                  <option value="6">Up to 6 layers</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="qnn-shots">Grover Shots / Layer</label>
+                <select id="qnn-shots">
+                  <option value="256">256 shots</option>
+                  <option value="512" selected>512 shots</option>
+                  <option value="1024">1024 shots</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="btn-row">
+              <button id="btn-qnn-peel" class="btn btn-danger" type="button" style="flex:1.4;">
+                &#9889; Peel All Layers (QNN + Grover)
+              </button>
+              <button id="btn-qnn-classify" class="btn btn-secondary" type="button" style="flex:1;">
+                Classify Outer Layer Only
+              </button>
+            </div>
+
+            <!-- Peel / Classify Output -->
+            <div id="qnn-peel-result" class="output-box hidden">
+              <div id="qnn-peel-verdict" class="verdict-banner success"></div>
+              <div id="qnn-keychain-box" class="working-key-banner hidden">
+                <span class="label">RECOVERED MULTI-LAYER KEY CHAIN (OUTER &rarr; INNER)</span>
+                <div id="qnn-keychain-pills" class="key-chain-row"></div>
+              </div>
+              <div id="qnn-final-pt-box" class="decrypted-banner hidden">
+                <span class="label">FULLY PEELED FINAL PLAINTEXT</span>
+                <p id="qnn-final-pt"></p>
+              </div>
+              <div id="qnn-peel-timeline" class="onion-timeline"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Row 2: Live QNN Training Lab & 7x7 Confusion Matrix + Probabilities -->
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <h3>3. 6-Qubit QNN Training Lab (Parameter-Shift Rule)</h3>
+              <span class="card-tag">SciPy L-BFGS-B + Qiskit Statevector</span>
+            </div>
+
+            <div class="kpi-row">
+              <div class="kpi">
+                <span>Train Accuracy</span>
+                <strong id="qnn-kpi-train-acc" class="mono emerald-text">—</strong>
+              </div>
+              <div class="kpi">
+                <span>Val Accuracy</span>
+                <strong id="qnn-kpi-val-acc" class="mono cyan-text">—</strong>
+              </div>
+              <div class="kpi">
+                <span>Quantum Params</span>
+                <strong id="qnn-kpi-params" class="mono violet-text">—</strong>
+              </div>
+              <div class="kpi">
+                <span>Qiskit SV &Delta;</span>
+                <strong id="qnn-kpi-svdiff" class="mono">—</strong>
+              </div>
+            </div>
+
+            <div class="form-row triple">
+              <div class="form-group">
+                <label for="qnn-train-samples">Samples / Class</label>
+                <select id="qnn-train-samples">
+                  <option value="20">20 (140 total)</option>
+                  <option value="30" selected>30 (210 total)</option>
+                  <option value="40">40 (280 total)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="qnn-train-epochs">Max Epochs</label>
+                <select id="qnn-train-epochs">
+                  <option value="20">20 epochs (fast)</option>
+                  <option value="35" selected>35 epochs</option>
+                  <option value="50">50 epochs</option>
+                </select>
+              </div>
+              <div class="form-group align-end">
+                <button id="btn-qnn-retrain" class="btn btn-primary full-width" type="button">Live Retrain QNN</button>
+              </div>
+            </div>
+
+            <div id="qnn-loss-chart" class="chart-container">
+              <div class="empty-state">Loading bundled 6-qubit QNN training curves...</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>4. 7&times;7 Validation Confusion Matrix &amp; Live Probabilities</h3>
+              <span class="card-tag">7 Cryptographic Families</span>
+            </div>
+
+            <div id="qnn-cm-wrap" class="cm-wrap">
+              <div class="empty-state">Loading confusion matrix...</div>
+            </div>
+
+            <div id="qnn-live-probs-wrap" class="hidden">
+              <div class="divider" style="margin:8px 0;"></div>
+              <div class="sub-header" style="margin-bottom:6px;">
+                <h4>Live 6-Qubit QNN Class Probabilities &amp; Feature Vector</h4>
+                <small id="qnn-live-pred-lbl" class="cyan-text mono">—</small>
+              </div>
+              <div id="qnn-live-probs" class="prob-bars"></div>
+              <div id="qnn-live-features" class="feature-pills"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Row 3: Live 6-Qubit QNN Circuit Inspector -->
+        <div class="card">
+          <div class="card-header">
+            <h3 id="qnn-circuit-title">6-Qubit Variational QNN Circuit (Learned RY / RZ Rotation Angles)</h3>
+            <div class="circuit-actions" data-inspector="qnn"></div>
+          </div>
+          <div id="qnn-circuit-body" class="circuit-body">
+            <div class="empty-state">Switch to this tab, classify a ciphertext, or retrain the QNN to inspect the 6-qubit parameterized quantum circuit.</div>
+          </div>
+        </div>
+      </section>
+
     </main>
   </div>
 
   <!-- Global Hover Tooltip for Interactive SVG Circuit Gates -->
   <div id="svg-tooltip" class="svg-tooltip hidden"></div>
 
-  <script src="/static/app.js?v=5"></script>
+  <script src="/static/app.js?v=6"></script>
 </body>
 </html>

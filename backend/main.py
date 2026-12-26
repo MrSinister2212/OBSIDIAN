@@ -14,6 +14,8 @@ import qiskit_aer
 
 from backend.quantum.bb84_qkd import bb84_decrypt_text, bb84_encrypt_text, run_bb84_simulation
 from backend.quantum.classical_grover import repeating_xor_encrypt_hex, vigenere_transform
+from backend.quantum.multilayer_peeler import encrypt_multilayer, run_qnn_multilayer_crack
+from backend.quantum.qnn_classifier import classify_with_qnn, get_qnn_status, train_qnn_model
 from backend.quantum.qotp import run_qotp_state_protocol, run_qotp_text_decrypt, run_qotp_text_encrypt
 from backend.quantum.rsa_shor import generate_rsa_keys, rsa_decrypt_text, rsa_encrypt_text, run_shor_attack
 from backend.quantum.symmetric_grover import (
@@ -32,6 +34,10 @@ from backend.schemas import (
     ClassicEncryptRequest,
     GroverAttackRequest,
     GroverBruteforceRequest,
+    MultiLayerCrackRequest,
+    MultiLayerEncryptRequest,
+    QNNClassifyRequest,
+    QNNTrainRequest,
     QOTPDecryptTextRequest,
     QOTPStateRequest,
     QOTPTextRequest,
@@ -81,6 +87,7 @@ def health() -> Dict[str, Any]:
             "bb84_qkd",
             "qotp",
             "rsa_shor",
+            "qnn_multilayer",
         ],
     }
 
@@ -328,10 +335,72 @@ def api_shor_attack(req: ShorAttackRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+# --- Module 5: 6-Qubit QNN Classifier & Multi-Layer Onion Peeler ---
+
+@app.get("/api/qnn/status")
+def api_qnn_status() -> Dict[str, Any]:
+    return get_qnn_status()
+
+
+@app.post("/api/qnn/train")
+def api_qnn_train(req: QNNTrainRequest) -> Dict[str, Any]:
+    import secrets as _secrets
+
+    try:
+        seed = req.seed if req.seed is not None else _secrets.randbelow(900000) + 100
+        return train_qnn_model(
+            samples_per_class=req.samples_per_class,
+            max_iter=req.max_iter,
+            seed=seed,
+            save_to_disk=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/qnn/classify")
+def api_qnn_classify(req: QNNClassifyRequest) -> Dict[str, Any]:
+    try:
+        return classify_with_qnn(text_input=req.text_input, include_circuit=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/qnn/multilayer/encrypt")
+def api_multilayer_encrypt(req: MultiLayerEncryptRequest) -> Dict[str, Any]:
+    try:
+        layer_dicts = [layer.model_dump() for layer in req.layers]
+        return encrypt_multilayer(plaintext=req.plaintext, layers=layer_dicts)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/qnn/multilayer/crack")
+def api_multilayer_crack(req: MultiLayerCrackRequest) -> Dict[str, Any]:
+    try:
+        return run_qnn_multilayer_crack(
+            ciphertext_input=req.ciphertext_input,
+            max_layers=req.max_layers,
+            shots=req.shots,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 # --- Frontend Static Serving ---
 
 if FRONTEND_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+
+@app.get("/favicon.svg")
+def serve_favicon_svg() -> FileResponse:
+    svg_path = BASE_DIR / "obsidian_vector.svg"
+    if not svg_path.exists():
+        svg_path = FRONTEND_DIR / "obsidian_vector.svg"
+    if not svg_path.exists():
+        raise HTTPException(status_code=404, detail="Favicon obsidian_vector.svg not found.")
+    return FileResponse(str(svg_path), media_type="image/svg+xml")
 
 
 @app.get("/")

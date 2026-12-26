@@ -167,3 +167,32 @@ class ShorAttackRequest(BaseModel):
     chunk_bits: Optional[int] = None
     original_byte_length: Optional[int] = None
     encrypted_token: Optional[str] = None
+
+
+# --- Module 5: 6-Qubit QNN Classifier & Multi-Layer Onion Peeler ---
+
+class QNNTrainRequest(BaseModel):
+    samples_per_class: int = Field(30, ge=12, le=60)
+    max_iter: int = Field(35, ge=10, le=80)
+    seed: Optional[int] = Field(None, ge=0, le=999999)
+
+
+class QNNClassifyRequest(BaseModel):
+    text_input: str = Field(..., min_length=2, max_length=12000)
+
+
+class MultiLayerSpec(BaseModel):
+    type: str = Field(..., pattern="^(caesar|vigenere|xor_single|xor_repeating|qspn|base64|hex)$")
+    key: Optional[Any] = None
+    key_bits: int = Field(6, ge=3, le=12)
+
+
+class MultiLayerEncryptRequest(BaseModel):
+    plaintext: str = Field(..., min_length=4, max_length=2000)
+    layers: List[MultiLayerSpec] = Field(..., min_length=1, max_length=5)
+
+
+class MultiLayerCrackRequest(BaseModel):
+    ciphertext_input: str = Field(..., min_length=2, max_length=12000)
+    max_layers: int = Field(5, ge=1, le=6)
+    shots: int = Field(512, ge=64, le=4096)

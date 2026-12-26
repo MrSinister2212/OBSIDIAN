@@ -22,7 +22,15 @@ const state = {
     bb84: { view: "svg", circuit: null },
     qotp: { view: "svg", circuit: null },
     shor: { view: "svg", circuit: null },
+    qnn: { view: "svg", circuit: null },
   },
+  qnnStatus: null,
+  mlLayers: [
+    { type: "caesar", key: "7" },
+    { type: "qspn", key: "27", key_bits: 6 },
+    { type: "xor_single", key: "0x6B" },
+    { type: "base64", key: "" },
+  ],
 };
 
 const $ = (id) => document.getElementById(id);
@@ -1501,7 +1509,430 @@ async function generateRSA() {
 }
 
 /* ============================================================================
- * 8. TAB NAVIGATION & BOOTSTRAP
+ * 8. MODULE 5 HANDLERS: 6-QUBIT QNN CLASSIFIER & MULTI-LAYER ONION PEELER
+ * ============================================================================ */
+
+const QNN_MULTI_SAMPLES = {
+  ml4: "M2EzODNiMjU1YTQ1NWQ0NTA4MWYxOTQ1NTk1ZTQ1NWE1YjVmNDU1ZTVmMGEwZjVhMDkwZTVjMGEwZTVmNTg1YTU4NWQwOTBkMGUwYTBkNWMwYTVjNWIwZTVmNWU1YzUyNTI1ODA5NTgwOTVlMGE1YTViMGEwODVmMDkwYTUyNTkwODBkNTM1MzBmNTM1YTBlMGE1ZTVmMDg1OTA5NWM1ODUyMDg1YTBkNWY1MjVlNTk1MjA4MGYwODBmNTg1ZTA5MDgwYTBhMGQ1OTBlNWUwZjVkNWQ1MjVlNTM1ZjBmNWI1ZTVhMGY1YzBhMDkwYTVlNTgwZTVhMGE1YzVmNWM1YjA5NTg1OTBkNWEwZTU4NWM1YjVjMDgwZTVjNWI1ZjBmNWM1OTA4NTk1YzVlNWI1YTUzMGQwYTVjMDgwYTU5NTk1YjA5MDk1MjVhNTI1ODBhNWQ1ZjA5MGY1ODA5MGU1ODBlMDg1ZTBhNWY1MzVhNTgwZDUyNWMwODBmNTkwZDBkNWMwZDBmMGQ1OTBkMDgwODBkNTg1YjVlNTk1ZTUyNWI1MzVhNWY1ZDBhMGUwZDViNWIwZDBhMGE1MjVmMGY1YTBlNWQwYTUzNWI=",
+  ml3_vig: "MWQzNTNiM2IzNzM1MjM3YTNlMjMyZjNmMmUzYzdhMjAyZjM0MmQzODMxM2YzZjdhMjMyMjNmM2IzNzM5MjgzNTdhMzIzZjNjMzcyMzJhN2EyZjMyMzkzZjI4MzAzYzIzMzMzNDdhMjMyZTI5MmIzMjM3N2EzYjNiMmQ3YTNiM2QyMzIyM2Y3YTBlMzEzMzMyMmYzNjdhMzkyYzMxMmQzZDIzMzQyOTdhM2QzMjdhMzAyYjJmM2M3YTNmMzMyMjM2MzE3YTM4MmYyMzI4MzE3Yg==",
+  ml3_rep: "MGMzNTM2M2YzNDI2MjQ2MzI0M2EzNTJmMjAyYzY1M2YyNjIyMjIzMzJmM2EzNTY1MzgyNzM3MmIzNjI0MjcyMTY1M2YyNjIzMjEyNTMzNjkyZTM0MjIzMTI5MmQzNjI0M2UzMjY1M2QyMjI5M2EzMDJlNjkyYTM0MjU2MzIyMjEzNDIwM2U2MzBhM2MzNDMzM2IyNTY1MmQyMjNmMmYyMDJjMmUyNDY1M2MyNDY1MzEyYjI4MjU2MzM3MjMyNTJmMmU2MzJhMjAzYTM3MmY2Mg==",
+};
+
+const ML_PRESETS = {
+  deep4: [
+    { type: "caesar", key: "7" },
+    { type: "qspn", key: "27", key_bits: 6 },
+    { type: "xor_single", key: "0x6B" },
+    { type: "base64", key: "" },
+  ],
+  vig3: [
+    { type: "vigenere", key: "QUANTUM" },
+    { type: "xor_single", key: "0x5A" },
+    { type: "base64", key: "" },
+  ],
+  qspn3: [
+    { type: "qspn", key: "42", key_bits: 6 },
+    { type: "xor_single", key: "0x3C" },
+    { type: "base64", key: "" },
+  ],
+  rep3: [
+    { type: "vigenere", key: "OBSIDIAN" },
+    { type: "xor_repeating", key: "ICE" },
+    { type: "base64", key: "" },
+  ],
+};
+
+function initQNNModule() {
+  renderMLLayersEditor();
+
+  document.querySelectorAll("[data-ml-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const p = ML_PRESETS[btn.dataset.mlPreset];
+      if (!p) return;
+      state.mlLayers = p.map((x) => ({ ...x }));
+      renderMLLayersEditor();
+    });
+  });
+
+  $("btn-ml-add-layer").addEventListener("click", () => {
+    if (state.mlLayers.length >= 5) {
+      alert("Maximum 5 stacked layers.");
+      return;
+    }
+    state.mlLayers.push({ type: "base64", key: "" });
+    renderMLLayersEditor();
+  });
+
+  $("btn-ml-encrypt").addEventListener("click", async () => {
+    const btn = $("btn-ml-encrypt");
+    setLoading(btn, true, "Stacking Layers...");
+    try {
+      const payload = {
+        plaintext: $("ml-plaintext").value,
+        layers: state.mlLayers.map((l) => ({
+          type: l.type,
+          key: l.key === "" ? null : l.key,
+          key_bits: l.key_bits || 6,
+        })),
+      };
+      const res = await apiPost("/api/qnn/multilayer/encrypt", payload);
+      $("ml-enc-output").classList.remove("hidden");
+      $("ml-out-ct").textContent = res.final_ciphertext;
+      $("ml-enc-trace").innerHTML = res.layers_applied
+        .map(
+          (t) => `
+          <div class="attempt-item ok">
+            Layer ${t.layer} [${escapeHtml(t.label)} · ${escapeHtml(t.key_display)}]: ${escapeHtml(t.output_preview)}${t.output_preview.length >= 120 ? "..." : ""}
+          </div>
+        `
+        )
+        .join("");
+      if (res.outer_qnn_prediction) {
+        renderQNNLiveProbs(res.outer_qnn_prediction);
+      }
+    } catch (err) {
+      alert(`Multi-layer encrypt error: ${err.message}`);
+    } finally {
+      setLoading(btn, false);
+    }
+  });
+
+  $("btn-ml-copy-ct").addEventListener("click", async (e) => {
+    const txt = $("ml-out-ct").textContent.trim();
+    if (!txt || txt === "—") return;
+    await navigator.clipboard.writeText(txt);
+    const orig = e.target.textContent;
+    e.target.textContent = "Copied!";
+    setTimeout(() => (e.target.textContent = orig), 1200);
+  });
+
+  $("btn-ml-send-ct").addEventListener("click", () => {
+    const txt = $("ml-out-ct").textContent.trim();
+    if (!txt || txt === "—") return;
+    $("qnn-paste-ct").value = txt;
+    $("qnn-paste-ct").focus();
+  });
+
+  document.querySelectorAll("[data-qnn-sample]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      $("qnn-paste-ct").value = QNN_MULTI_SAMPLES[btn.dataset.qnnSample] || "";
+    });
+  });
+
+  $("btn-qnn-classify").addEventListener("click", async () => {
+    const txt = $("qnn-paste-ct").value.trim();
+    if (!txt) {
+      alert("Paste any encrypted text or click a multi-layer sample first.");
+      return;
+    }
+    const btn = $("btn-qnn-classify");
+    setLoading(btn, true, "Running 6-Qubit QNN...");
+    try {
+      const res = await apiPost("/api/qnn/classify", { text_input: txt });
+      $("qnn-peel-result").classList.remove("hidden");
+      $("qnn-peel-verdict").className = "verdict-banner success";
+      $("qnn-peel-verdict").textContent = `6-Qubit QNN Classification: ${res.predicted_label} (${(res.confidence * 100).toFixed(1)}% confidence, ${res.elapsed_ms} ms)`;
+      $("qnn-keychain-box").classList.add("hidden");
+      $("qnn-final-pt-box").classList.add("hidden");
+      $("qnn-peel-timeline").innerHTML = "";
+      renderQNNLiveProbs(res);
+      if (res.circuit) setInspectorCircuit("qnn", res.circuit);
+    } catch (err) {
+      alert(`QNN classify error: ${err.message}`);
+    } finally {
+      setLoading(btn, false);
+    }
+  });
+
+  $("btn-qnn-peel").addEventListener("click", async () => {
+    const txt = $("qnn-paste-ct").value.trim();
+    if (!txt) {
+      alert("Paste any multi-layered ciphertext or click a sample button first.");
+      return;
+    }
+    const btn = $("btn-qnn-peel");
+    setLoading(btn, true, "Peeling Layers via QNN + Grover...");
+    try {
+      const res = await apiPost("/api/qnn/multilayer/crack", {
+        ciphertext_input: txt,
+        max_layers: Number($("qnn-max-layers").value),
+        shots: Number($("qnn-shots").value),
+      });
+      renderOnionPeelResults(res);
+    } catch (err) {
+      alert(`Multi-layer peel error: ${err.message}`);
+    } finally {
+      setLoading(btn, false);
+    }
+  });
+
+  $("btn-qnn-retrain").addEventListener("click", async () => {
+    const btn = $("btn-qnn-retrain");
+    setLoading(btn, true, "Training 6-Qubit QNN (Parameter-Shift)...");
+    try {
+      const res = await apiPost("/api/qnn/train", {
+        samples_per_class: Number($("qnn-train-samples").value),
+        max_iter: Number($("qnn-train-epochs").value),
+      });
+      state.qnnStatus = res;
+      renderQNNStatus(res);
+    } catch (err) {
+      alert(`QNN retrain error: ${err.message}`);
+    } finally {
+      setLoading(btn, false);
+    }
+  });
+}
+
+function renderMLLayersEditor() {
+  const wrap = $("ml-layers-list");
+  if (!wrap) return;
+  const opts = [
+    ["caesar", "Caesar Shift"],
+    ["vigenere", "Vigenère Keyword"],
+    ["xor_single", "Single-Byte XOR"],
+    ["xor_repeating", "Repeating-Key XOR"],
+    ["qspn", "Q-SPN 6-bit (CTR)"],
+    ["base64", "Base64 Wrapper"],
+    ["hex", "Hex Wrapper"],
+  ];
+
+  wrap.innerHTML = state.mlLayers
+    .map((layer, idx) => {
+      const noKey = layer.type === "base64" || layer.type === "hex";
+      const ph =
+        layer.type === "caesar"
+          ? "Shift (1–25)"
+          : layer.type === "vigenere"
+            ? "Keyword (e.g. QUANTUM)"
+            : layer.type === "xor_single"
+              ? "Byte (e.g. 0x5A or 90)"
+              : layer.type === "xor_repeating"
+                ? "Multi-byte key (e.g. ICE)"
+                : layer.type === "qspn"
+                  ? "Key int (0–63)"
+                  : "No key needed";
+      return `
+        <div class="ml-layer-row" data-layer-idx="${idx}">
+          <span class="ml-layer-num">L${idx + 1}</span>
+          <select class="ml-type-sel">
+            ${opts.map(([v, lbl]) => `<option value="${v}" ${layer.type === v ? "selected" : ""}>${lbl}</option>`).join("")}
+          </select>
+          <input class="ml-key-inp" type="text" value="${escapeHtml(layer.key || "")}" placeholder="${ph}" ${noKey ? "disabled" : ""} />
+          <button class="ml-remove-btn" type="button" title="Remove layer">&times;</button>
+        </div>
+      `;
+    })
+    .join("");
+
+  wrap.querySelectorAll(".ml-layer-row").forEach((row) => {
+    const idx = Number(row.dataset.layerIdx);
+    row.querySelector(".ml-type-sel").addEventListener("change", (e) => {
+      state.mlLayers[idx].type = e.target.value;
+      if (e.target.value === "base64" || e.target.value === "hex") state.mlLayers[idx].key = "";
+      renderMLLayersEditor();
+    });
+    row.querySelector(".ml-key-inp").addEventListener("input", (e) => {
+      state.mlLayers[idx].key = e.target.value;
+    });
+    row.querySelector(".ml-remove-btn").addEventListener("click", () => {
+      if (state.mlLayers.length <= 1) return;
+      state.mlLayers.splice(idx, 1);
+      renderMLLayersEditor();
+    });
+  });
+}
+
+function renderOnionPeelResults(res) {
+  $("qnn-peel-result").classList.remove("hidden");
+  const verdict = $("qnn-peel-verdict");
+
+  if (res.infeasible && res.infeasible_report) {
+    const rep = res.infeasible_report;
+    verdict.className = "verdict-banner danger";
+    verdict.textContent = `POST-QUANTUM CIPHER DETECTED (${rep.cipher_name}) — ${rep.reason}`;
+    $("qnn-keychain-box").classList.add("hidden");
+    $("qnn-final-pt-box").classList.add("hidden");
+    $("qnn-peel-timeline").innerHTML = "";
+    if (res.final_qnn) renderQNNLiveProbs(res.final_qnn);
+    if (res.circuit) setInspectorCircuit("qnn", res.circuit);
+    return;
+  }
+
+  if (res.success) {
+    verdict.className = "verdict-banner success";
+    verdict.textContent = `ONION FULLY PEELED! ${res.layers_peeled} nested layer(s) cracked via QNN + Grover (${res.total_grover_oracle_calls} total Grover calls, ${res.elapsed_ms} ms).`;
+  } else if (res.already_plaintext) {
+    verdict.className = "verdict-banner success";
+    verdict.textContent = `QNN classified input directly as Plaintext (${(res.final_qnn.confidence * 100).toFixed(1)}%) — no encryption layers to peel.`;
+  } else {
+    verdict.className = "verdict-banner warn";
+    verdict.textContent = `Peeled ${res.layers_peeled} layer(s) in ${res.elapsed_ms} ms — final output has readability score ${res.final_readability_score}.`;
+  }
+
+  if (res.key_chain && res.key_chain.length > 0) {
+    $("qnn-keychain-box").classList.remove("hidden");
+    $("qnn-keychain-pills").innerHTML = res.key_chain
+      .map((k, i) => `${i > 0 ? '<span class="chain-arrow">&rarr;</span>' : ""}<span class="chain-pill">${escapeHtml(k)}</span>`)
+      .join("");
+  } else {
+    $("qnn-keychain-box").classList.add("hidden");
+  }
+
+  if (res.final_plaintext) {
+    $("qnn-final-pt-box").classList.remove("hidden");
+    $("qnn-final-pt").textContent = res.final_plaintext;
+  } else {
+    $("qnn-final-pt-box").classList.add("hidden");
+  }
+
+  $("qnn-peel-timeline").innerHTML = (res.steps || [])
+    .map(
+      (st) => `
+      <div class="onion-step">
+        <div class="onion-step-head">
+          <strong>Layer ${st.layer}: QNN detected ${escapeHtml(st.qnn_predicted_label)} (${(st.qnn_confidence * 100).toFixed(1)}%)</strong>
+          <span class="onion-step-meta">${escapeHtml(st.key_recovered)}${st.grover_oracle_calls ? ` · ${st.grover_qubits}q · ${st.grover_oracle_calls} calls · ${(st.grover_probability * 100).toFixed(1)}%` : ""}</span>
+        </div>
+        <div class="muted" style="font-size:0.75rem;">${escapeHtml(st.action)} &rarr; Next QNN sees: <strong class="cyan-text">${escapeHtml(st.next_qnn_label)} (${(st.next_qnn_confidence * 100).toFixed(1)}%)</strong></div>
+        <div class="onion-preview">${escapeHtml(st.output_preview)}${st.output_preview.length >= 140 ? "..." : ""}</div>
+      </div>
+    `
+    )
+    .join("");
+
+  if (res.final_qnn) renderQNNLiveProbs(res.final_qnn);
+  if (res.circuit) setInspectorCircuit("qnn", res.circuit);
+}
+
+async function loadQNNStatus() {
+  try {
+    const res = await fetch("/api/qnn/status").then((r) => r.json());
+    state.qnnStatus = res;
+    renderQNNStatus(res);
+  } catch (err) {
+    console.error("Failed to load QNN status:", err);
+  }
+}
+
+function renderQNNStatus(data) {
+  $("qnn-kpi-train-acc").textContent = `${(data.train_accuracy * 100).toFixed(1)}%`;
+  $("qnn-kpi-val-acc").textContent = `${(data.val_accuracy * 100).toFixed(1)}%`;
+  $("qnn-kpi-params").textContent = `${data.num_quantum_params} angles (${data.num_qubits}q)`;
+  $("qnn-kpi-svdiff").textContent = Number(data.qiskit_statevector_max_diff).toExponential(1);
+
+  renderQNNLossChart($("qnn-loss-chart"), data.loss_history || []);
+  renderQNNConfusionMatrix($("qnn-cm-wrap"), data.classes || [], data.confusion_matrix || []);
+  if (data.circuit) setInspectorCircuit("qnn", data.circuit);
+}
+
+function renderQNNLossChart(container, history) {
+  if (!history || history.length === 0) return;
+  const w = 540;
+  const h = 220;
+  const pad = { l: 44, r: 42, t: 24, b: 32 };
+  const plotW = w - pad.l - pad.r;
+  const plotH = h - pad.t - pad.b;
+  const maxEp = Math.max(1, history[history.length - 1].epoch);
+  const maxLoss = Math.max(2.0, ...history.map((d) => Math.max(d.train_loss, d.val_loss)));
+
+  const xOf = (ep) => pad.l + (ep / maxEp) * plotW;
+  const yLoss = (v) => pad.t + (1 - Math.min(1, v / maxLoss)) * plotH;
+  const yAcc = (v) => pad.t + (1 - Math.min(1, Math.max(0, v))) * plotH;
+
+  let grid = "";
+  for (const frac of [0, 0.25, 0.5, 0.75, 1.0]) {
+    const y = pad.t + (1 - frac) * plotH;
+    grid += `
+      <line x1="${pad.l}" y1="${y}" x2="${w - pad.r}" y2="${y}" stroke="#1e2d4a" stroke-dasharray="3 3" />
+      <text x="${pad.l - 6}" y="${y + 4}" text-anchor="end" fill="#f43f5e" font-family="JetBrains Mono, monospace" font-size="9">${(maxLoss * frac).toFixed(1)}</text>
+      <text x="${w - pad.r + 6}" y="${y + 4}" text-anchor="start" fill="#10b981" font-family="JetBrains Mono, monospace" font-size="9">${Math.round(frac * 100)}%</text>
+    `;
+  }
+
+  const trLossPts = history.map((d) => `${xOf(d.epoch)},${yLoss(d.train_loss)}`).join(" ");
+  const vaLossPts = history.map((d) => `${xOf(d.epoch)},${yLoss(d.val_loss)}`).join(" ");
+  const vaAccPts = history.map((d) => `${xOf(d.epoch)},${yAcc(d.val_acc)}`).join(" ");
+
+  container.innerHTML = `
+    <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}">
+      ${grid}
+      <polyline points="${trLossPts}" fill="none" stroke="#f43f5e" stroke-width="2" />
+      <polyline points="${vaLossPts}" fill="none" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="4 3" />
+      <polyline points="${vaAccPts}" fill="none" stroke="#10b981" stroke-width="2.4" />
+      <text x="${w / 2}" y="${h - 6}" text-anchor="middle" fill="#64748b" font-size="10" font-family="JetBrains Mono, monospace">L-BFGS-B Parameter-Shift Epochs (0 → ${maxEp})</text>
+      <g transform="translate(${pad.l + 6}, 12)">
+        <line x1="0" y1="0" x2="14" y2="0" stroke="#f43f5e" stroke-width="2" />
+        <text x="18" y="3" fill="#cbd5e1" font-size="9.5" font-family="JetBrains Mono, monospace">Train Loss</text>
+        <line x1="92" y1="0" x2="106" y2="0" stroke="#f59e0b" stroke-width="2" stroke-dasharray="3 2" />
+        <text x="110" y="3" fill="#cbd5e1" font-size="9.5" font-family="JetBrains Mono, monospace">Val Loss</text>
+        <line x1="176" y1="0" x2="190" y2="0" stroke="#10b981" stroke-width="2.4" />
+        <text x="194" y="3" fill="#cbd5e1" font-size="9.5" font-family="JetBrains Mono, monospace">Val Accuracy</text>
+      </g>
+    </svg>
+  `;
+}
+
+function renderQNNConfusionMatrix(container, classes, cm) {
+  if (!cm || cm.length === 0) return;
+  const shortNames = {
+    plaintext: "Plain",
+    caesar: "Caes",
+    vigenere: "Vig",
+    xor_single: "XOR1",
+    xor_repeating: "RepX",
+    encoding: "Enc",
+    qspn_block: "QSPN",
+  };
+  let html = `<table class="cm-table"><thead><tr><th>True \\ Pred</th>`;
+  classes.forEach((c) => (html += `<th>${shortNames[c] || c}</th>`));
+  html += `</tr></thead><tbody>`;
+
+  cm.forEach((row, r) => {
+    const rowSum = Math.max(1, row.reduce((a, b) => a + b, 0));
+    html += `<tr><td class="cm-row-lbl">${shortNames[classes[r]] || classes[r]}</td>`;
+    row.forEach((val, c) => {
+      const ratio = val / rowSum;
+      let bg = "transparent";
+      let col = "#64748b";
+      if (val > 0 && r === c) {
+        bg = `rgba(16, 185, 129, ${(0.18 + 0.55 * ratio).toFixed(2)})`;
+        col = "#ecfdf5";
+      } else if (val > 0 && r !== c) {
+        bg = `rgba(244, 63, 94, ${(0.22 + 0.5 * ratio).toFixed(2)})`;
+        col = "#ffe4e6";
+      }
+      html += `<td style="background:${bg}; color:${col}; font-weight:${val > 0 ? 700 : 400};">${val}</td>`;
+    });
+    html += `</tr>`;
+  });
+  html += `</tbody></table>`;
+  container.innerHTML = html;
+}
+
+function renderQNNLiveProbs(qnnOut) {
+  $("qnn-live-probs-wrap").classList.remove("hidden");
+  $("qnn-live-pred-lbl").textContent = `${qnnOut.predicted_label} (${(qnnOut.confidence * 100).toFixed(1)}%)`;
+  $("qnn-live-probs").innerHTML = (qnnOut.class_probabilities || [])
+    .map(
+      (cp) => `
+      <div class="prob-row">
+        <span class="${cp.is_top ? "emerald-text" : "muted"}">${escapeHtml(cp.label)}</span>
+        <div class="prob-track"><div class="prob-fill ${cp.is_top ? "top" : ""}" style="width:${(cp.probability * 100).toFixed(1)}%;"></div></div>
+        <span class="${cp.is_top ? "emerald-text" : "muted"}">${(cp.probability * 100).toFixed(1)}%</span>
+      </div>
+    `
+    )
+    .join("");
+
+  const feats = qnnOut.features || {};
+  $("qnn-live-features").innerHTML = Object.entries(feats)
+    .map(([k, v]) => `<span class="stat-pill">${escapeHtml(k)}: <strong>${Number(v).toFixed(2)}</strong></span>`)
+    .join("");
+}
+
+/* ============================================================================
+ * 9. TAB NAVIGATION & BOOTSTRAP
  * ============================================================================ */
 
 function initTabs() {
@@ -1521,6 +1952,9 @@ function initTabs() {
       if (target === "rsa" && !state.rsaKeys) {
         generateRSA();
       }
+      if (target === "qnn" && !state.qnnStatus) {
+        loadQNNStatus();
+      }
     });
   });
 }
@@ -1531,7 +1965,7 @@ async function checkHealth() {
     const res = await fetch("/api/health");
     const data = await res.json();
     pill.classList.add("ready");
-    pill.innerHTML = `<span class="dot"></span><span>Qiskit ${data.qiskit_version} &middot; Aer ${data.qiskit_aer_version} &middot; v2.3</span>`;
+    pill.innerHTML = `<span class="dot"></span><span>Qiskit ${data.qiskit_version} &middot; Aer ${data.qiskit_aer_version} &middot; v2.4 QNN</span>`;
   } catch {
     pill.innerHTML = `<span class="dot"></span><span>Backend Offline</span>`;
   }
@@ -1544,5 +1978,6 @@ document.addEventListener("DOMContentLoaded", () => {
   initBB84Module();
   initQOTPModule();
   initRSAModule();
+  initQNNModule();
   checkHealth();
 });

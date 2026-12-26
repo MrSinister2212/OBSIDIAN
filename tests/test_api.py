@@ -17,6 +17,10 @@ def test_health_and_frontend_assets():
     assert client.get("/").status_code == 200
     assert client.get("/static/styles.css").status_code == 200
     assert client.get("/static/app.js").status_code == 200
+    fav = client.get("/favicon.svg")
+    assert fav.status_code == 200
+    assert "image/svg+xml" in fav.headers.get("content-type", "")
+    assert b"<svg" in fav.content[:200]
 
 
 def test_symmetric_and_grover_endpoints():
