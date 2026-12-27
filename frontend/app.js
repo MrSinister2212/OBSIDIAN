@@ -24,7 +24,14 @@ const state = {
     shor: { view: "svg", circuit: null },
     qnn: { view: "svg", circuit: null },
     aesgcm: { view: "svg", circuit: null },
+    vault: { view: "svg", circuit: null },
   },
+  vaultMode: "qrng_raw",
+  vaultPayload: "text",
+  vaultFile: null, // { b64, name, mime, size }
+  vaultLastEnc: null,
+  vaultLastDecFile: null,
+  vaultBB84BobBits: "",
   qnnStatus: null,
   mlLayers: [
     { type: "caesar", key: "7" },
@@ -1088,6 +1095,29 @@ function initBB84Module() {
     } finally {
       setLoading(btn, false);
     }
+  });
+
+  $("btn-bb84-send-vault").addEventListener("click", () => {
+    if (!state.bb84Sim || !state.bb84Sim.alice_key_bits || state.bb84Sim.alice_key_bits.length < 8) {
+      alert("Run a BB84 exchange first (need at least 8 sifted bits).");
+      return;
+    }
+    if (state.bb84Sim.eavesdropper_detected) {
+      if (!confirm("Warning: Eve was detected on this BB84 channel! Transfer anyway to test Bob's mismatched-key GCM tag failure?")) {
+        return;
+      }
+    }
+    state.vaultBB84BobBits = state.bb84Sim.bob_key_bits || "";
+    $("vault-bb84-bits").value = state.bb84Sim.alice_key_bits;
+    const stBar = $("vault-bb84-status");
+    stBar.classList.remove("hidden");
+    stBar.innerHTML = `
+      <span class="chip ${state.bb84Sim.eavesdropper_detected ? "rose" : "emerald"}">Imported from Tab 02 (${state.bb84Sim.alice_key_bits.length} sifted bits)</span>
+      <span class="chip">QBER: ${state.bb84Sim.qber_percent}%</span>
+      <span class="chip cyan">Bob's key pre-loaded for Decryptor</span>
+    `;
+    setVaultKeyMode("bb84_qkd");
+    switchTab("vault");
   });
 
   $("btn-bb84-encrypt").addEventListener("click", async () => {
@@ -2225,30 +2255,556 @@ function renderAESGCMCrackResults(res) {
 }
 
 /* ============================================================================
- * 10. TAB NAVIGATION & BOOTSTRAP
+ * 10. MODULE 7 HANDLERS: PRODUCTION QUANTUM-SAFE AES-256-GCM VAULT
  * ============================================================================ */
+
+function setVaultKeyMode(mode) {
+  state.vaultMode = mode;
+  const sw = $("vault-mode-switch");
+  if (sw) {
+    sw.querySelectorAll("[data-vault-mode]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.vaultMode === mode);
+    });
+  }
+  $("vault-panel-qrng").classList.toggle("hidden", mode !== "qrng_raw");
+  $("vault-panel-bb84").classList.toggle("hidden", mode !== "bb84_qkd");
+  $("vault-panel-pbkdf2").classList.toggle("hidden", mode !== "pbkdf2_passphrase");
+  syncVaultFormatAndAad();
+  refreshVaultAudit();
+}
+
+function syncVaultFormatAndAad() {
+  const isEoe1 = state.vaultMode === "pbkdf2_passphrase" && $("vault-format").value === "eoe1";
+  const aadEl = $("vault-aad");
+  if (aadEl) {
+    aadEl.disabled = isEoe1;
+    aadEl.placeholder = isEoe1
+      ? "AAD disabled in EOE1. format (switch to OBV1. to bind AAD)"
+      : "e.g. sender=alice;context=obsidian-vault-2026";
+  }
+  if (isEoe1 && state.vaultPayload === "file") {
+    setVaultPayloadMode("text");
+  }
+}
+
+function setVaultPayloadMode(ptype) {
+  state.vaultPayload = ptype;
+  const sw = $("vault-payload-switch");
+  if (sw) {
+    sw.querySelectorAll("[data-vault-payload]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.vaultPayload === ptype);
+    });
+  }
+  $("vault-text-wrap").classList.toggle("hidden", ptype !== "text");
+  $("vault-file-wrap").classList.toggle("hidden", ptype !== "file");
+  if (ptype === "file" && $("vault-format").value === "eoe1") {
+    $("vault-format").value = "obv1";
+    syncVaultFormatAndAad();
+  }
+}
+
+function renderVaultSecurityAudit(audit) {
+  if (!audit) return;
+  const tierEl = $("vault-audit-tier");
+  tierEl.textContent = audit.security_tier || "POST-QUANTUM SAFE";
+  tierEl.className = "card-tag";
+  if (audit.security_tier === "CRITICAL") tierEl.classList.add("danger");
+
+  $("vault-audit-classical").textContent = `${Number(audit.classical_entropy_bits || 0).toFixed(1)} bits`;
+  $("vault-audit-grover").textContent = `${Number(audit.grover_effective_bits || 0).toFixed(1)} bits`;
+  $("vault-audit-calls").textContent = audit.grover_oracle_calls_estimate || "—";
+  $("vault-audit-qubits").textContent = audit.logical_qubits_to_attack ? `${Number(audit.logical_qubits_to_attack).toLocaleString()} logical` : "—";
+  $("vault-audit-summary").textContent = audit.summary || "";
+
+  const warnWrap = $("vault-audit-warnings");
+  const warns = audit.warnings || [];
+  if (warns.length > 0) {
+    warnWrap.classList.remove("hidden");
+    warnWrap.innerHTML = warns.map((w) => `<div class="vault-warning-item">&#9888; ${escapeHtml(w)}</div>`).join("");
+  } else {
+    warnWrap.classList.add("hidden");
+    warnWrap.innerHTML = "";
+  }
+
+  // Update inline passphrase strength meter when in PBKDF2 mode
+  if (audit.key_mode === "pbkdf2_passphrase") {
+    const bar = $("vault-pw-meter-bar");
+    const pct = Math.min(100, Math.max(4, Math.round(((audit.grover_effective_bits || 0) / 128.0) * 100)));
+    bar.style.width = `${audit.classical_entropy_bits > 0 ? pct : 0}%`;
+    bar.className = "vault-meter-fill";
+    const tier = audit.security_tier;
+    if (tier === "CRITICAL") bar.classList.add("critical");
+    else if (tier === "MODERATE") bar.classList.add("moderate");
+    else if (tier === "STRONG") bar.classList.add("strong");
+    else bar.classList.add("safe");
+
+    $("vault-pw-meter-tier").textContent = `${tier} · ${audit.standard_compliance || ""}`;
+    $("vault-pw-meter-bits").textContent = `${Number(audit.classical_entropy_bits || 0).toFixed(0)}b → ${Number(audit.grover_effective_bits || 0).toFixed(0)}b Grover`;
+  }
+}
+
+let _vaultAuditTimer = null;
+function refreshVaultAudit(immediate = false) {
+  clearTimeout(_vaultAuditTimer);
+  const run = async () => {
+    try {
+      const bb84Bits = ($("vault-bb84-bits").value || "").replace(/\s+/g, "");
+      const res = await apiPost("/api/vault/audit", {
+        key_mode: state.vaultMode,
+        passphrase: state.vaultMode === "pbkdf2_passphrase" ? $("vault-passphrase").value : null,
+        bb84_bits_len: state.vaultMode === "bb84_qkd" ? bb84Bits.length : null,
+        iterations: Number($("vault-iterations").value || 600000),
+      });
+      renderVaultSecurityAudit(res);
+    } catch {
+      /* ignore transient audit errors */
+    }
+  };
+  if (immediate) run();
+  else _vaultAuditTimer = setTimeout(run, 180);
+}
+
+function syncDecryptCredentialFields(mode) {
+  $("vault-dec-key-wrap").classList.toggle("hidden", mode !== "qrng_raw");
+  $("vault-dec-bb84-wrap").classList.toggle("hidden", mode !== "bb84_qkd");
+  $("vault-dec-pass-wrap").classList.toggle("hidden", mode !== "pbkdf2_passphrase");
+}
+
+function initVaultModule() {
+  $("vault-mode-switch").querySelectorAll("[data-vault-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => setVaultKeyMode(btn.dataset.vaultMode));
+  });
+
+  $("vault-payload-switch").querySelectorAll("[data-vault-payload]").forEach((btn) => {
+    btn.addEventListener("click", () => setVaultPayloadMode(btn.dataset.vaultPayload));
+  });
+
+  $("vault-format").addEventListener("change", syncVaultFormatAndAad);
+  $("vault-passphrase").addEventListener("input", () => refreshVaultAudit(false));
+  $("vault-iterations").addEventListener("change", () => refreshVaultAudit(true));
+  $("vault-bb84-bits").addEventListener("input", () => refreshVaultAudit(false));
+
+  // File selector for binary file encryption (<= 2 MB)
+  $("vault-file-input").addEventListener("change", (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) {
+      state.vaultFile = null;
+      $("vault-file-info").textContent = "No file selected — supports .txt, .json, .pdf, .png, .zip, etc.";
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      alert("File exceeds the 2 MB interactive Vault limit.");
+      e.target.value = "";
+      state.vaultFile = null;
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || "");
+      const b64 = dataUrl.includes(",") ? dataUrl.split(",", 2)[1] : dataUrl;
+      state.vaultFile = {
+        b64,
+        name: file.name,
+        mime: file.type || "application/octet-stream",
+        size: file.size,
+      };
+      $("vault-file-info").textContent = `Loaded: ${file.name} (${(file.size / 1024).toFixed(1)} KB · ${state.vaultFile.mime})`;
+    };
+    reader.readAsDataURL(file);
+  });
+
+  // Load .obv token file directly into Decryptor
+  $("vault-dec-file-input").addEventListener("change", (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      $("vault-dec-token").value = String(reader.result || "").trim();
+      inspectVaultToken($("vault-dec-token").value);
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  });
+
+  // 1. Generate 256-Bit QRNG Key
+  $("btn-vault-gen-qrng").addEventListener("click", async () => {
+    const btn = $("btn-vault-gen-qrng");
+    setLoading(btn, true, "Running 8-Qubit Hadamard QRNG...");
+    try {
+      const res = await apiPost("/api/vault/qrng-key", {});
+      $("vault-qrng-key").value = res.key_hex;
+      const pills = $("vault-qrng-audit-pills");
+      pills.classList.remove("hidden");
+      const ea = res.entropy_audit;
+      pills.innerHTML = `
+        <span class="chip emerald">256-Bit QRNG &oplus; CSPRNG</span>
+        <span class="chip cyan">KFP: ${escapeHtml(res.key_fingerprint)}</span>
+        <span class="chip">Ones: ${ea.ones_percent}% (${ea.ones_count}/256)</span>
+        <span class="chip ${ea.nist_monobit_pass ? "emerald" : "rose"}">NIST Monobit p=${ea.monobit_p_value}</span>
+        <span class="chip">Max Run: ${ea.longest_bit_run}b · ${res.elapsed_ms} ms</span>
+      `;
+      renderVaultSecurityAudit(res.security_audit);
+      if (res.circuit) setInspectorCircuit("vault", res.circuit);
+    } catch (err) {
+      alert(`QRNG keygen error: ${err.message}`);
+    } finally {
+      setLoading(btn, false);
+    }
+  });
+
+  $("btn-vault-copy-qrng").addEventListener("click", async (e) => {
+    const k = $("vault-qrng-key").value.trim();
+    if (!k) return;
+    await navigator.clipboard.writeText(k);
+    const orig = e.target.textContent;
+    e.target.textContent = "Copied!";
+    setTimeout(() => (e.target.textContent = orig), 1200);
+  });
+
+  // 2. Live BB84 Quantum Exchange inside Vault
+  $("btn-vault-gen-bb84").addEventListener("click", async () => {
+    const btn = $("btn-vault-gen-bb84");
+    setLoading(btn, true, "Simulating BB84 Photons...");
+    try {
+      const res = await apiPost("/api/vault/bb84-key", {
+        num_qubits: Number($("vault-bb84-qubits").value),
+        eve_present: $("vault-bb84-eve").checked,
+        eve_intercept_rate: 1.0,
+        qber_threshold: 0.11,
+      });
+      const st = $("vault-bb84-status");
+      st.classList.remove("hidden");
+      if (res.aborted) {
+        state.vaultBB84BobBits = "";
+        st.innerHTML = `
+          <span class="chip rose">ABORTED — EVE DETECTED!</span>
+          <span class="chip rose">QBER: ${res.qber_percent}% &gt; ${res.qber_threshold_percent}%</span>
+          <span class="chip">Mismatches: ${res.final_key_mismatches} bits</span>
+        `;
+      } else {
+        $("vault-bb84-bits").value = res.alice_key_bits;
+        state.vaultBB84BobBits = res.bob_key_bits;
+        st.innerHTML = `
+          <span class="chip emerald">SECURE CHANNEL (QBER ${res.qber_percent}%)</span>
+          <span class="chip cyan">${res.raw_bb84_bits} Sifted Bits &rarr; HKDF-256</span>
+          <span class="chip">KFP: ${escapeHtml(res.key_fingerprint)}</span>
+        `;
+      }
+      renderVaultSecurityAudit(res.security_audit);
+      if (res.circuit) setInspectorCircuit("vault", res.circuit);
+    } catch (err) {
+      alert(`BB84 Vault error: ${err.message}`);
+    } finally {
+      setLoading(btn, false);
+    }
+  });
+
+  // 3. Quantum Passphrase Generators
+  document.querySelectorAll("[data-vault-pw]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      setLoading(btn, true, "Generating...");
+      try {
+        const res = await apiPost("/api/vault/passphrase", { style: btn.dataset.vaultPw });
+        $("vault-passphrase").value = res.passphrase;
+        renderVaultSecurityAudit(res.security_audit);
+        if (res.circuit) setInspectorCircuit("vault", res.circuit);
+      } catch (err) {
+        alert(`Passphrase error: ${err.message}`);
+      } finally {
+        setLoading(btn, false);
+      }
+    });
+  });
+
+  $("btn-vault-copy-pass").addEventListener("click", async (e) => {
+    const p = $("vault-passphrase").value;
+    if (!p) return;
+    await navigator.clipboard.writeText(p);
+    const orig = e.target.textContent;
+    e.target.textContent = "Copied!";
+    setTimeout(() => (e.target.textContent = orig), 1200);
+  });
+
+  // 4. Encrypt Button
+  $("btn-vault-encrypt").addEventListener("click", async () => {
+    const btn = $("btn-vault-encrypt");
+    if (state.vaultPayload === "file" && !state.vaultFile) {
+      alert("Select a file to encrypt first, or switch back to UTF-8 Text mode.");
+      return;
+    }
+    if (state.vaultMode === "pbkdf2_passphrase" && !$("vault-passphrase").value) {
+      alert("Enter a passphrase or click a Quantum Passphrase generator button first.");
+      return;
+    }
+    setLoading(btn, true, state.vaultMode === "pbkdf2_passphrase" ? "Deriving PBKDF2-SHA256 & Encrypting..." : "Encrypting AES-256-GCM...");
+    try {
+      const payload = {
+        key_mode: state.vaultMode,
+        payload_type: state.vaultPayload,
+        plaintext: state.vaultPayload === "text" ? $("vault-plaintext").value : null,
+        file_b64: state.vaultPayload === "file" ? state.vaultFile.b64 : null,
+        filename: state.vaultPayload === "file" ? state.vaultFile.name : null,
+        mime_type: state.vaultPayload === "file" ? state.vaultFile.mime : null,
+        key_input: state.vaultMode === "qrng_raw" ? ($("vault-qrng-key").value.trim() || null) : null,
+        passphrase: state.vaultMode === "pbkdf2_passphrase" ? $("vault-passphrase").value : null,
+        iterations: Number($("vault-iterations").value || 600000),
+        bb84_key_bits: state.vaultMode === "bb84_qkd" ? ($("vault-bb84-bits").value.trim() || null) : null,
+        bb84_num_qubits: Number($("vault-bb84-qubits").value || 96),
+        bb84_eve_present: $("vault-bb84-eve").checked,
+        aad: $("vault-aad").disabled ? null : ($("vault-aad").value.trim() || null),
+        output_format: state.vaultMode === "pbkdf2_passphrase" ? $("vault-format").value : "obv1",
+      };
+      const res = await apiPost("/api/vault/encrypt", payload);
+      state.vaultLastEnc = res;
+
+      $("vault-enc-output").classList.remove("hidden");
+      const verdict = $("vault-enc-verdict");
+
+      if (res.aborted) {
+        verdict.className = "verdict-banner danger";
+        verdict.textContent = res.abort_reason || "BB84 Eavesdropper detected — encryption aborted!";
+        $("vault-enc-token-wrap").classList.add("hidden");
+        $("vault-enc-meta-grid").classList.add("hidden");
+        if (res.security_audit) renderVaultSecurityAudit(res.security_audit);
+        if (res.circuit) setInspectorCircuit("vault", res.circuit);
+        return;
+      }
+
+      verdict.className = "verdict-banner success";
+      verdict.textContent = `SEALED WITH REAL OPENSSL ${res.alg}! ${res.format} envelope authenticated with 128-bit GHASH tag${res.aad_bound ? " + AAD" : ""} (${res.elapsed_ms} ms).`;
+      $("vault-enc-token-wrap").classList.remove("hidden");
+      $("vault-enc-meta-grid").classList.remove("hidden");
+
+      // Sync auto-generated QRNG / BB84 keys back into inputs for easy copy & decrypt
+      if (res.key_mode === "qrng_raw" && !$("vault-qrng-key").value.trim()) {
+        $("vault-qrng-key").value = res.key_hex;
+      }
+      if (res.key_mode === "bb84_qkd" && res.bb84_telemetry) {
+        if (!$("vault-bb84-bits").value.trim() && res.bb84_telemetry.alice_key_bits) {
+          $("vault-bb84-bits").value = res.bb84_telemetry.alice_key_bits;
+        }
+        if (res.bb84_telemetry.bob_key_bits) {
+          state.vaultBB84BobBits = res.bb84_telemetry.bob_key_bits;
+        }
+      }
+
+      $("vault-out-token").textContent = res.encrypted_token;
+      $("vault-out-key").textContent = res.key_hex;
+      $("vault-out-kfp").textContent = res.key_fingerprint;
+      $("vault-out-iv-tag").textContent = `IV ${res.iv_hex.slice(0, 16)}… · Tag ${res.tag_hex.slice(0, 16)}…`;
+      $("vault-out-meta").textContent = `${res.kdf}${res.iterations ? ` (${res.iterations.toLocaleString()})` : ""} · ${res.ciphertext_bytes_len.toLocaleString()}B`;
+      $("btn-vault-send-grover").classList.toggle("hidden", res.format !== "EOE1");
+
+      if (res.security_audit) renderVaultSecurityAudit(res.security_audit);
+      if (res.circuit) setInspectorCircuit("vault", res.circuit);
+    } catch (err) {
+      alert(`Vault encrypt error: ${err.message}`);
+    } finally {
+      setLoading(btn, false);
+    }
+  });
+
+  $("btn-vault-copy-token").addEventListener("click", async (e) => {
+    const txt = $("vault-out-token").textContent.trim();
+    if (!txt || txt === "—") return;
+    await navigator.clipboard.writeText(txt);
+    const orig = e.target.textContent;
+    e.target.textContent = "Copied!";
+    setTimeout(() => (e.target.textContent = orig), 1200);
+  });
+
+  $("btn-vault-dl-token").addEventListener("click", () => {
+    const txt = $("vault-out-token").textContent.trim();
+    if (!txt || txt === "—") return;
+    const baseName =
+      state.vaultLastEnc && state.vaultLastEnc.filename
+        ? `${state.vaultLastEnc.filename}.obv`
+        : state.vaultLastEnc && state.vaultLastEnc.format === "EOE1"
+          ? "obsidian_secret.eoe1.txt"
+          : "obsidian_vault_secret.obv";
+    const blob = new Blob([txt], { type: "text/plain;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = baseName;
+    a.click();
+  });
+
+  $("btn-vault-send-dec").addEventListener("click", () => {
+    const enc = state.vaultLastEnc;
+    if (!enc || !enc.encrypted_token) return;
+    $("vault-dec-token").value = enc.encrypted_token;
+    syncDecryptCredentialFields(enc.key_mode);
+    if (enc.key_mode === "qrng_raw") {
+      $("vault-dec-key").value = enc.key_hex || "";
+    } else if (enc.key_mode === "bb84_qkd") {
+      $("vault-dec-bb84-bits").value = state.vaultBB84BobBits || $("vault-bb84-bits").value.trim();
+    } else {
+      $("vault-dec-pass").value = $("vault-passphrase").value;
+    }
+    $("vault-dec-aad").value = enc.aad_bound ? $("vault-aad").value.trim() : "";
+    $("vault-dec-output").classList.add("hidden");
+    inspectVaultToken(enc.encrypted_token);
+    $("vault-dec-token").focus();
+  });
+
+  $("btn-vault-send-grover").addEventListener("click", () => {
+    const enc = state.vaultLastEnc;
+    if (!enc || enc.format !== "EOE1") return;
+    $("aes-crack-token").value = enc.encrypted_token;
+    $("aes-attack-mode").value = "wordlist_256";
+    switchTab("aesgcm");
+    $("aes-crack-token").focus();
+  });
+
+  async function inspectVaultToken(tok) {
+    const bar = $("vault-dec-envelope-bar");
+    const clean = (tok || "").trim();
+    if (!clean) {
+      bar.classList.add("hidden");
+      return;
+    }
+    try {
+      const meta = await apiPost("/api/vault/inspect", { ciphertext_token: clean });
+      bar.classList.remove("hidden");
+      syncDecryptCredentialFields(meta.key_mode);
+      bar.innerHTML = `
+        <span class="chip emerald">${escapeHtml(meta.format)} · ${escapeHtml(meta.alg)}</span>
+        <span class="chip cyan">${escapeHtml(meta.kdf)}${meta.iterations ? ` (${meta.iterations.toLocaleString()})` : ""}</span>
+        <span class="chip">${meta.payload_type === "file" ? `File: ${escapeHtml(meta.filename)}` : "UTF-8 Text"} · ${meta.ciphertext_bytes_len.toLocaleString()}B</span>
+        ${meta.aad_required ? '<span class="chip violet">AAD Required</span>' : ""}
+        ${meta.key_fingerprint ? `<span class="chip">KFP: ${escapeHtml(meta.key_fingerprint)}</span>` : ""}
+      `;
+    } catch (err) {
+      bar.classList.remove("hidden");
+      bar.innerHTML = `<span class="chip rose">${escapeHtml(err.message)}</span>`;
+    }
+  }
+
+  $("btn-vault-inspect").addEventListener("click", () => {
+    inspectVaultToken($("vault-dec-token").value);
+  });
+
+  $("vault-dec-token").addEventListener("change", () => {
+    const v = $("vault-dec-token").value.trim();
+    if (v.startsWith("OBV1.") || v.startsWith("EOE1.")) {
+      inspectVaultToken(v);
+    }
+  });
+
+  // Simulate 1-bit ciphertext tamper so user can watch 128-bit GHASH reject it live
+  $("btn-vault-tamper").addEventListener("click", async () => {
+    const tok = $("vault-dec-token").value.trim();
+    if (!tok) {
+      alert("Paste or send an OBV1. / EOE1. token to the Decryptor first.");
+      return;
+    }
+    try {
+      const res = await apiPost("/api/vault/tamper", { ciphertext_token: tok });
+      $("vault-dec-token").value = res.tampered_token;
+      const bar = $("vault-dec-envelope-bar");
+      bar.classList.remove("hidden");
+      bar.innerHTML = `
+        <span class="chip rose">TAMPERED! Byte[${res.flipped_byte_index}] flipped: ${res.original_byte_hex} &rarr; ${res.tampered_byte_hex} (1 bit)</span>
+        <span class="chip">Click Decrypt now to verify 128-bit GHASH rejection!</span>
+      `;
+    } catch (err) {
+      alert(`Tamper simulation error: ${err.message}`);
+    }
+  });
+
+  // Authenticated Decrypt
+  $("btn-vault-decrypt").addEventListener("click", async () => {
+    const tok = $("vault-dec-token").value.trim();
+    if (!tok) {
+      alert("Paste an OBV1. or EOE1. encrypted token first.");
+      return;
+    }
+    const btn = $("btn-vault-decrypt");
+    setLoading(btn, true, "Verifying 128-Bit GHASH & Decrypting...");
+    const outBox = $("vault-dec-output");
+    const verdict = $("vault-dec-verdict");
+    try {
+      const res = await apiPost("/api/vault/decrypt", {
+        ciphertext_token: tok,
+        key_input: $("vault-dec-key").value.trim() || null,
+        bb84_key_bits: $("vault-dec-bb84-bits").value.trim() || null,
+        passphrase: $("vault-dec-pass").value || null,
+        aad: $("vault-dec-aad").value.trim() || null,
+      });
+      outBox.classList.remove("hidden");
+      verdict.className = "verdict-banner success";
+      verdict.textContent = `128-BIT GHASH AUTHENTICATION TAG VERIFIED! Authentic ${res.format} ${res.alg} payload decrypted with zero tampering.`;
+
+      if (res.payload_type === "file" && res.file_b64) {
+        state.vaultLastDecFile = res;
+        $("vault-dec-pt-box").classList.add("hidden");
+        $("vault-dec-file-box").classList.remove("hidden");
+        $("vault-dec-file-meta").textContent = `${res.filename} (${(res.file_size_bytes / 1024).toFixed(1)} KB · ${res.mime_type})`;
+      } else {
+        state.vaultLastDecFile = null;
+        $("vault-dec-file-box").classList.add("hidden");
+        $("vault-dec-pt-box").classList.remove("hidden");
+        $("vault-dec-pt").textContent = res.plaintext || "";
+      }
+
+      $("vault-dec-kpis").classList.remove("hidden");
+      $("vault-dec-kfp").textContent = res.key_fingerprint || "—";
+      $("vault-dec-mode").textContent = `${res.format} · ${res.kdf}`;
+      $("vault-dec-aad-status").textContent = res.aad_verified ? "128b Tag + AAD OK" : "128b Tag OK";
+      $("vault-dec-time").textContent = `${res.elapsed_ms} ms`;
+    } catch (err) {
+      outBox.classList.remove("hidden");
+      verdict.className = "verdict-banner danger";
+      verdict.textContent = err.message;
+      $("vault-dec-pt-box").classList.add("hidden");
+      $("vault-dec-file-box").classList.add("hidden");
+      $("vault-dec-kpis").classList.add("hidden");
+    } finally {
+      setLoading(btn, false);
+    }
+  });
+
+  $("btn-vault-dl-decrypted-file").addEventListener("click", () => {
+    const f = state.vaultLastDecFile;
+    if (!f || !f.file_b64) return;
+    const binStr = atob(f.file_b64);
+    const bytes = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+    const blob = new Blob([bytes], { type: f.mime_type || "application/octet-stream" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = f.filename || "decrypted_file.bin";
+    a.click();
+  });
+}
+
+/* ============================================================================
+ * 11. TAB NAVIGATION & BOOTSTRAP
+ * ============================================================================ */
+
+function switchTab(target) {
+  document.querySelectorAll(".nav-tab").forEach((t) => {
+    const on = t.dataset.tab === target;
+    t.classList.toggle("active", on);
+    t.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  document.querySelectorAll(".tab-panel").forEach((p) => {
+    p.classList.toggle("active", p.id === `tab-${target}`);
+  });
+  if (target === "qotp" && !state.qotpStateRes) {
+    runQOTPState();
+  }
+  if (target === "rsa" && !state.rsaKeys) {
+    generateRSA();
+  }
+  if (target === "qnn" && !state.qnnStatus) {
+    loadQNNStatus();
+  }
+}
 
 function initTabs() {
   document.querySelectorAll(".nav-tab").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      const target = tab.dataset.tab;
-      document.querySelectorAll(".nav-tab").forEach((t) => {
-        t.classList.toggle("active", t === tab);
-        t.setAttribute("aria-selected", t === tab ? "true" : "false");
-      });
-      document.querySelectorAll(".tab-panel").forEach((p) => {
-        p.classList.toggle("active", p.id === `tab-${target}`);
-      });
-      if (target === "qotp" && !state.qotpStateRes) {
-        runQOTPState();
-      }
-      if (target === "rsa" && !state.rsaKeys) {
-        generateRSA();
-      }
-      if (target === "qnn" && !state.qnnStatus) {
-        loadQNNStatus();
-      }
-    });
+    tab.addEventListener("click", () => switchTab(tab.dataset.tab));
   });
 }
 
@@ -2258,7 +2814,7 @@ async function checkHealth() {
     const res = await fetch("/api/health");
     const data = await res.json();
     pill.classList.add("ready");
-    pill.innerHTML = `<span class="dot"></span><span>Qiskit ${data.qiskit_version} &middot; Aer ${data.qiskit_aer_version} &middot; v2.6 IQPE</span>`;
+    pill.innerHTML = `<span class="dot"></span><span>Qiskit ${data.qiskit_version} &middot; Aer ${data.qiskit_aer_version} &middot; v2.7 Vault</span>`;
   } catch {
     pill.innerHTML = `<span class="dot"></span><span>Backend Offline</span>`;
   }
@@ -2273,5 +2829,6 @@ document.addEventListener("DOMContentLoaded", () => {
   initRSAModule();
   initQNNModule();
   initAESGCMModule();
+  initVaultModule();
   checkHealth();
 });

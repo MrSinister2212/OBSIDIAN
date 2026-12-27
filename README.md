@@ -36,7 +36,11 @@
    - Standards-compliant OpenSSL **AES-256-GCM + PBKDF2-HMAC-SHA256 (`EOE1.`)** token builder, verifier, and envelope inspector.
    - Demonstrates how weak human passphrases or 3–4 digit PINs collapse AES-256 ($2^{256}$) down to $N = 2^k$ states, executing genuine **$(k+1)$-qubit Qiskit Grover circuits** (up to **15 qubits / 16,384 states / 100 iterations** for 4-digit PINs `0000`–`9999`, plus 256/1,024-word dictionaries and custom wordlists on up to `600,000`-iteration tokens) with the 128-bit GHASH tag as an exact oracle.
 
-7. **Interactive Quantum Circuit Inspector**
+7. **Production Quantum-Safe AES-256-GCM Vault (Tab 7)**
+   - Real production-grade **OpenSSL AES-256-GCM** encryptor & decryptor supporting UTF-8 messages and binary files (up to 2 MB), fresh 96-bit CSPRNG nonces, 128-bit GHASH authentication tags, optional **Associated Authenticated Data (AAD)**, and a live 1-bit tamper test.
+   - Three quantum-safe keying modes: **8-Qubit Hadamard QRNG $\oplus$ OS CSPRNG (HKDF-SHA256)** 256-bit keys with NIST monobit entropy auditing, **BB84 QKD + HKDF-SHA256** privacy amplification (with Eve auto-abort and Tab 02 key import), and **600,000-iteration PBKDF2-HMAC-SHA256** passphrases with live Grover cost auditing and dual `OBV1.` / WebCrypto `EOE1.` output.
+
+8. **Interactive Quantum Circuit Inspector**
    - Color-coded interactive SVG circuit diagrams with gate hover tooltips, Qiskit ASCII schematics, and one-click **OpenQASM 2.0** copy/download across all modules.
 
 ## Quick Start

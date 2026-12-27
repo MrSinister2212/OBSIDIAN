@@ -131,17 +131,17 @@ body {
 /* Module Tabs */
 .module-nav {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 7px;
   margin-bottom: 20px;
 }
 
 .nav-tab {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   text-align: left;
-  padding: 11px 12px;
+  padding: 10px 10px;
   border-radius: var(--radius);
   background: var(--bg-surface);
   border: 1px solid var(--border);
@@ -161,6 +161,17 @@ body {
   border-color: rgba(34, 211, 238, 0.55);
   color: var(--text-primary);
   box-shadow: 0 0 24px rgba(34, 211, 238, 0.08);
+}
+
+.nav-tab-vault .tab-index {
+  color: var(--emerald);
+  border-color: rgba(16, 185, 129, 0.3);
+}
+
+.nav-tab-vault.active {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(34, 211, 238, 0.09));
+  border-color: rgba(16, 185, 129, 0.65);
+  box-shadow: 0 0 24px rgba(16, 185, 129, 0.11);
 }
 
 .tab-index {
@@ -1402,7 +1413,89 @@ input[type="range"] {
   max-width: 280px;
 }
 
+/* Quantum-Safe Vault Accents & Strength Meter */
+.card-accent-emerald {
+  border-top: 2px solid var(--emerald);
+}
+
+.vault-meter {
+  margin-top: 8px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  background: rgba(9, 15, 29, 0.72);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vault-meter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.76rem;
+  font-family: var(--mono);
+}
+
+.vault-meter-track {
+  height: 7px;
+  background: #050811;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.vault-meter-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  transition: width 0.25s ease, background 0.25s ease;
+}
+
+.vault-meter-fill.critical { background: var(--rose); }
+.vault-meter-fill.moderate { background: var(--amber); }
+.vault-meter-fill.strong { background: var(--cyan); }
+.vault-meter-fill.safe { background: linear-gradient(90deg, var(--emerald), var(--cyan)); }
+
+.vault-file-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px dashed var(--border-bright);
+  border-radius: var(--radius-sm);
+  background: rgba(9, 15, 29, 0.6);
+}
+
+.vault-file-box input[type="file"] {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.vault-warning-list {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.vault-warning-item {
+  font-size: 0.78rem;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.11);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+}
+
 /* Responsive */
+@media (max-width: 1320px) {
+  .module-nav {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
 @media (max-width: 1280px) {
   .module-nav {
     grid-template-columns: repeat(3, 1fr);

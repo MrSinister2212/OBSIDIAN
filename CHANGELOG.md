@@ -2,6 +2,23 @@
 
 All notable upgrades and changes to **OBSIDIAN** are documented in this file.
 
+## [v2.7.0] — Upgrade #4: Production Quantum-Safe AES-256-GCM Vault
+
+### Added
+- **Production Quantum-Safe AES-256-GCM Vault Engine (`backend/quantum/quantum_safe_vault.py`)**:
+  - Real, production-grade **OpenSSL AES-256-GCM** authenticated encryption (fresh 96-bit CSPRNG nonces, 128-bit GHASH authentication tags, optional **Associated Authenticated Data — AAD**, UTF-8 text & real binary file encryption up to 2 MB) with three quantum-safe keying modes:
+    1. **QRNG 256-Bit Key (`qrng_raw`)**: Executes an 8-qubit Qiskit Hadamard Superposition QRNG circuit ($H^{\otimes 8} \times 32$ shots = 256 quantum bits) XOR-whitened with OS CSPRNG through RFC 5869 **HKDF-SHA256**, paired with a NIST SP 800-22 monobit frequency & Shannon entropy audit.
+    2. **BB84 QKD + HKDF-SHA256 (`bb84_qkd`)**: Runs a live Qiskit BB84 quantum channel exchange (or imports a sifted key directly from Tab 02) and distills a 256-bit AES-GCM key via RFC 5869 **HKDF-SHA256** privacy amplification with a per-message 128-bit salt; automatically aborts encryption if Eve pushes QBER above threshold.
+    3. **Passphrase PBKDF2-HMAC-SHA256 (`pbkdf2_passphrase`)**: OWASP-grade 600,000-iteration (configurable `100,000`–`1,000,000`) PBKDF2-HMAC-SHA256 with three QRNG passphrase generators (`256-Bit Base64URL`, `32-Char Mixed`, `8-Word Diceware`), live post-quantum Grover entropy analysis, and dual-format output (`OBV1.` Vault envelopes & WebCrypto-interoperable `EOE1.` tokens).
+  - Seamless auto-detecting `OBV1.` & `EOE1.` envelope inspector, authenticated decryptor (strict 128-bit GHASH tag & AAD enforcement), and 1-bit ciphertext tamper demonstrator.
+- **FastAPI Endpoints & Tab 07 Vault UI (`v2.7 Vault`)**:
+  - Added `/api/vault/qrng-key`, `/api/vault/passphrase`, `/api/vault/bb84-key`, `/api/vault/audit`, `/api/vault/encrypt`, `/api/vault/decrypt`, `/api/vault/inspect`, and `/api/vault/tamper` in `backend/main.py` & `backend/schemas.py`, bumping API version to `2.7.0`.
+  - Added **Tab 07 (`07 Quantum-Safe Vault`)** in `frontend/index.html`, `frontend/styles.css`, and `frontend/app.js` with emerald production accenting, text/file encryption & `.obv` download/load, live Grover strength meter, 1-click tamper test, cross-tab bridges (`Tab 02 BB84 → Vault` and `Vault EOE1. → Tab 06 Grover`), and live QRNG / BB84 circuit SVG/ASCII/OpenQASM 2.0 inspection.
+- **Tests (`tests/test_quantum_safe_vault.py`)**:
+  - Added 5 comprehensive unit & API integration tests covering QRNG 256-bit key & passphrase generation, AAD & 1-bit tamper rejection, binary file roundtrip, live BB84 Alice→Bob HKDF decryption & Eve auto-abort, `OBV1.`/`EOE1.` interoperability + Tab 06 Grover resistance, and all 8 `/api/vault/*` routes (**54/54 tests passing**).
+
+---
+
 ## [v2.6.0] — Upgrade #3: Iterative QPE (IQPE) Shor Factoring up to 16-Bit RSA ($N \le 65{,}535$)
 
 ### Added

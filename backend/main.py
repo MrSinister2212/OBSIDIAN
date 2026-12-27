@@ -23,6 +23,16 @@ from backend.quantum.classical_grover import repeating_xor_encrypt_hex, vigenere
 from backend.quantum.multilayer_peeler import encrypt_multilayer, run_qnn_multilayer_crack
 from backend.quantum.qnn_classifier import classify_with_qnn, get_qnn_status, train_qnn_model
 from backend.quantum.qotp import run_qotp_state_protocol, run_qotp_text_decrypt, run_qotp_text_encrypt
+from backend.quantum.quantum_safe_vault import (
+    evaluate_post_quantum_strength,
+    generate_bb84_vault_key,
+    generate_qrng_256bit_key,
+    generate_quantum_passphrase,
+    vault_decrypt,
+    vault_encrypt,
+    vault_inspect_token,
+    vault_tamper_ciphertext,
+)
 from backend.quantum.rsa_shor import generate_rsa_keys, rsa_decrypt_text, rsa_encrypt_text, run_shor_attack
 from backend.quantum.symmetric_grover import (
     caesar_shift_text,
@@ -58,6 +68,13 @@ from backend.schemas import (
     StandaloneDecryptRequest,
     SymmetricDecryptRequest,
     SymmetricEncryptRequest,
+    VaultAuditRequest,
+    VaultBB84KeyRequest,
+    VaultDecryptRequest,
+    VaultEncryptRequest,
+    VaultPassphraseRequest,
+    VaultQRNGKeyRequest,
+    VaultTokenRequest,
 )
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -66,7 +83,7 @@ FRONTEND_DIR = BASE_DIR / "frontend"
 app = FastAPI(
     title="OBSIDIAN — Quantum Cryptography & Cryptanalysis API",
     description="Interactive Quantum Cryptography & Quantum Circuit Cryptanalysis Platform powered by Qiskit.",
-    version="2.6.0",
+    version="2.7.0",
 )
 
 app.add_middleware(
@@ -99,6 +116,7 @@ def health() -> Dict[str, Any]:
             "rsa_shor",
             "qnn_multilayer",
             "aes_gcm_grover",
+            "quantum_safe_vault",
         ],
     }
 
@@ -443,6 +461,107 @@ def api_aes_gcm_grover_crack(req: AESGCMGroverCrackRequest) -> Dict[str, Any]:
             shots=req.shots,
             iterations=req.iterations,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# --- Module 7: Production Quantum-Safe AES-256-GCM Vault ---
+
+@app.post("/api/vault/qrng-key")
+def api_vault_qrng_key(req: VaultQRNGKeyRequest) -> Dict[str, Any]:
+    try:
+        return generate_qrng_256bit_key(seed=req.seed)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/vault/passphrase")
+def api_vault_passphrase(req: VaultPassphraseRequest) -> Dict[str, Any]:
+    try:
+        return generate_quantum_passphrase(style=req.style, seed=req.seed)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/vault/bb84-key")
+def api_vault_bb84_key(req: VaultBB84KeyRequest) -> Dict[str, Any]:
+    try:
+        return generate_bb84_vault_key(
+            num_qubits=req.num_qubits,
+            eve_present=req.eve_present,
+            eve_intercept_rate=req.eve_intercept_rate,
+            qber_threshold=req.qber_threshold,
+            seed=req.seed,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/vault/audit")
+def api_vault_audit(req: VaultAuditRequest) -> Dict[str, Any]:
+    try:
+        return evaluate_post_quantum_strength(
+            key_mode=req.key_mode,
+            passphrase=req.passphrase,
+            bb84_bits_len=req.bb84_bits_len,
+            iterations=req.iterations,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/vault/encrypt")
+def api_vault_encrypt(req: VaultEncryptRequest) -> Dict[str, Any]:
+    try:
+        return vault_encrypt(
+            key_mode=req.key_mode,
+            payload_type=req.payload_type,
+            plaintext=req.plaintext,
+            file_b64=req.file_b64,
+            filename=req.filename,
+            mime_type=req.mime_type,
+            key_input=req.key_input,
+            passphrase=req.passphrase,
+            iterations=req.iterations,
+            bb84_key_bits=req.bb84_key_bits,
+            bb84_num_qubits=req.bb84_num_qubits,
+            bb84_eve_present=req.bb84_eve_present,
+            bb84_eve_rate=req.bb84_eve_rate,
+            bb84_qber_threshold=req.bb84_qber_threshold,
+            aad=req.aad,
+            output_format=req.output_format,
+            seed=req.seed,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/vault/decrypt")
+def api_vault_decrypt(req: VaultDecryptRequest) -> Dict[str, Any]:
+    try:
+        return vault_decrypt(
+            ciphertext_token=req.ciphertext_token,
+            key_input=req.key_input,
+            passphrase=req.passphrase,
+            bb84_key_bits=req.bb84_key_bits,
+            aad=req.aad,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/vault/inspect")
+def api_vault_inspect(req: VaultTokenRequest) -> Dict[str, Any]:
+    try:
+        return vault_inspect_token(req.ciphertext_token)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/vault/tamper")
+def api_vault_tamper(req: VaultTokenRequest) -> Dict[str, Any]:
+    try:
+        return vault_tamper_ciphertext(req.ciphertext_token)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

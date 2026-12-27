@@ -223,3 +223,61 @@ class AESGCMGroverCrackRequest(BaseModel):
     custom_wordlist: Optional[str] = Field(None, max_length=65536)
     shots: int = Field(512, ge=64, le=4096)
     iterations: Optional[int] = Field(None, ge=1, le=200)
+
+
+# --- Module 7: Production Quantum-Safe AES-256-GCM Vault ---
+
+class VaultQRNGKeyRequest(BaseModel):
+    seed: Optional[int] = Field(None, ge=0, le=999999)
+
+
+class VaultPassphraseRequest(BaseModel):
+    style: str = Field("base64_256", pattern="^(base64_256|alnum_32|diceware_8)$")
+    seed: Optional[int] = Field(None, ge=0, le=999999)
+
+
+class VaultBB84KeyRequest(BaseModel):
+    num_qubits: int = Field(96, ge=32, le=128)
+    eve_present: bool = Field(False)
+    eve_intercept_rate: float = Field(1.0, ge=0.0, le=1.0)
+    qber_threshold: float = Field(0.11, ge=0.01, le=0.5)
+    seed: Optional[int] = Field(None, ge=0, le=999999)
+
+
+class VaultAuditRequest(BaseModel):
+    key_mode: str = Field("pbkdf2_passphrase", pattern="^(qrng_raw|bb84_qkd|pbkdf2_passphrase)$")
+    passphrase: Optional[str] = Field(None, max_length=512)
+    bb84_bits_len: Optional[int] = Field(None, ge=0, le=4096)
+    iterations: int = Field(600000, ge=1000, le=1000000)
+
+
+class VaultEncryptRequest(BaseModel):
+    key_mode: str = Field("qrng_raw", pattern="^(qrng_raw|bb84_qkd|pbkdf2_passphrase)$")
+    payload_type: str = Field("text", pattern="^(text|file)$")
+    plaintext: Optional[str] = Field(None, max_length=500000)
+    file_b64: Optional[str] = Field(None, max_length=3500000)
+    filename: Optional[str] = Field(None, max_length=160)
+    mime_type: Optional[str] = Field(None, max_length=128)
+    key_input: Optional[str] = Field(None, max_length=256)
+    passphrase: Optional[str] = Field(None, max_length=512)
+    iterations: int = Field(600000, ge=10000, le=1000000)
+    bb84_key_bits: Optional[str] = Field(None, max_length=4096)
+    bb84_num_qubits: int = Field(96, ge=32, le=128)
+    bb84_eve_present: bool = Field(False)
+    bb84_eve_rate: float = Field(1.0, ge=0.0, le=1.0)
+    bb84_qber_threshold: float = Field(0.11, ge=0.01, le=0.5)
+    aad: Optional[str] = Field(None, max_length=1024)
+    output_format: str = Field("obv1", pattern="^(obv1|eoe1)$")
+    seed: Optional[int] = Field(None, ge=0, le=999999)
+
+
+class VaultDecryptRequest(BaseModel):
+    ciphertext_token: str = Field(..., min_length=10, max_length=4000000)
+    key_input: Optional[str] = Field(None, max_length=256)
+    passphrase: Optional[str] = Field(None, max_length=512)
+    bb84_key_bits: Optional[str] = Field(None, max_length=4096)
+    aad: Optional[str] = Field(None, max_length=1024)
+
+
+class VaultTokenRequest(BaseModel):
+    ciphertext_token: str = Field(..., min_length=10, max_length=4000000)
