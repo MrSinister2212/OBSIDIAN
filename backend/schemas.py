@@ -196,3 +196,29 @@ class MultiLayerCrackRequest(BaseModel):
     ciphertext_input: str = Field(..., min_length=2, max_length=16000)
     max_layers: int = Field(6, ge=1, le=8)
     shots: int = Field(512, ge=64, le=4096)
+
+
+# --- Module 6: Real AES-256-GCM (EOE1.) Grover Wordlist / PIN Cracker ---
+
+class AESGCMEncryptRequest(BaseModel):
+    plaintext: str = Field(..., min_length=1, max_length=4000)
+    passphrase: str = Field(..., min_length=1, max_length=256)
+    iterations: int = Field(10000, ge=1000, le=1000000)
+    key_bits: int = Field(256, ge=128, le=256)
+
+
+class AESGCMDecryptRequest(BaseModel):
+    ciphertext_token: str = Field(..., min_length=10, max_length=16000)
+    passphrase: str = Field(..., min_length=1, max_length=256)
+
+
+class AESGCMInspectRequest(BaseModel):
+    ciphertext_token: str = Field(..., min_length=10, max_length=16000)
+
+
+class AESGCMGroverCrackRequest(BaseModel):
+    ciphertext_token: str = Field(..., min_length=10, max_length=16000)
+    attack_mode: str = Field("wordlist_256", pattern="^(wordlist_256|wordlist_1024|pin3|pin4|custom_wordlist)$")
+    custom_wordlist: Optional[str] = Field(None, max_length=65536)
+    shots: int = Field(512, ge=64, le=4096)
+    iterations: Optional[int] = Field(None, ge=1, le=200)

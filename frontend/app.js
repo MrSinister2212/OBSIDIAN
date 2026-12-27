@@ -23,6 +23,7 @@ const state = {
     qotp: { view: "svg", circuit: null },
     shor: { view: "svg", circuit: null },
     qnn: { view: "svg", circuit: null },
+    aesgcm: { view: "svg", circuit: null },
   },
   qnnStatus: null,
   mlLayers: [
@@ -1932,7 +1933,265 @@ function renderQNNLiveProbs(qnnOut) {
 }
 
 /* ============================================================================
- * 9. TAB NAVIGATION & BOOTSTRAP
+ * 9. MODULE 6 HANDLERS: REAL AES-256-GCM (EOE1.) GROVER WORDLIST / PIN CRACKER
+ * ============================================================================ */
+
+function initAESGCMModule() {
+  const modeSel = $("aes-attack-mode");
+  const customWrap = $("aes-custom-wordlist-wrap");
+
+  const syncCustomWrap = () => {
+    customWrap.classList.toggle("hidden", modeSel.value !== "custom_wordlist");
+  };
+  modeSel.addEventListener("change", syncCustomWrap);
+  syncCustomWrap();
+
+  const PRESETS = {
+    word: { pass: "obsidian", iter: "10000", bits: "256" },
+    pin4: { pass: "7391", iter: "10000", bits: "256" },
+    pin3: { pass: "407", iter: "10000", bits: "256" },
+    ext600k: { pass: "shadow", iter: "600000", bits: "256" },
+    strong: { pass: "xK9#mP2!vQ8$zL4@rT7-Unbreakable", iter: "100000", bits: "256" },
+  };
+
+  document.querySelectorAll("[data-aes-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const p = PRESETS[btn.dataset.aesPreset];
+      if (!p) return;
+      $("aes-passphrase").value = p.pass;
+      $("aes-iterations").value = p.iter;
+      $("aes-key-bits").value = p.bits;
+    });
+  });
+
+  $("btn-aes-encrypt").addEventListener("click", async () => {
+    const btn = $("btn-aes-encrypt");
+    setLoading(btn, true, "Encrypting AES-GCM...");
+    try {
+      const res = await apiPost("/api/aes-gcm/encrypt", {
+        plaintext: $("aes-plaintext").value,
+        passphrase: $("aes-passphrase").value,
+        iterations: Number($("aes-iterations").value),
+        key_bits: Number($("aes-key-bits").value),
+      });
+      $("aes-enc-output").classList.remove("hidden");
+      $("aes-out-token").textContent = res.encrypted_token;
+      $("aes-out-key").textContent = res.derived_key_hex;
+      $("aes-out-meta").textContent = `${res.alg} · ${res.iterations.toLocaleString()} iters · ${res.ciphertext_bytes_len}B (${res.elapsed_ms} ms)`;
+      $("aes-dec-token").value = res.encrypted_token;
+      $("aes-dec-pass").value = $("aes-passphrase").value;
+      $("aes-dec-result").classList.add("hidden");
+    } catch (err) {
+      alert(`AES-GCM encrypt error: ${err.message}`);
+    } finally {
+      setLoading(btn, false);
+    }
+  });
+
+  $("btn-aes-copy-token").addEventListener("click", async (e) => {
+    const txt = $("aes-out-token").textContent.trim();
+    if (!txt || txt === "—") return;
+    await navigator.clipboard.writeText(txt);
+    const orig = e.target.textContent;
+    e.target.textContent = "Copied!";
+    setTimeout(() => (e.target.textContent = orig), 1200);
+  });
+
+  $("btn-aes-send-token").addEventListener("click", () => {
+    const txt = $("aes-out-token").textContent.trim();
+    if (!txt || txt === "—") return;
+    $("aes-crack-token").value = txt;
+    // Smartly match search mode to the passphrase shape for instant demo ergonomics
+    const pass = $("aes-passphrase").value.trim();
+    if (/^\d{3}$/.test(pass)) modeSel.value = "pin3";
+    else if (/^\d{4}$/.test(pass)) modeSel.value = "pin4";
+    else if (Number($("aes-iterations").value) >= 600000) {
+      modeSel.value = "custom_wordlist";
+      $("aes-custom-wordlist").value = `alpha\nbravo\n${pass}\nobsidian\nquantum\nvortex\nhunter2\n7391`;
+    } else {
+      modeSel.value = "wordlist_256";
+    }
+    syncCustomWrap();
+    inspectAESEnvelope(txt);
+    $("aes-crack-token").focus();
+  });
+
+  $("btn-aes-decrypt").addEventListener("click", async () => {
+    const tok = $("aes-dec-token").value.trim();
+    const pass = $("aes-dec-pass").value;
+    if (!tok || !pass) {
+      alert("Paste an EOE1. token and enter a passphrase to verify.");
+      return;
+    }
+    const out = $("aes-dec-result");
+    try {
+      const res = await apiPost("/api/aes-gcm/decrypt", {
+        ciphertext_token: tok,
+        passphrase: pass,
+      });
+      out.className = "inline-result ok";
+      out.innerHTML = `<strong>128-bit GCM Tag Valid!</strong> Plaintext: <span class="mono">${escapeHtml(res.plaintext)}</span> <span class="muted">(${res.elapsed_ms} ms)</span>`;
+    } catch (err) {
+      out.className = "inline-result err";
+      out.textContent = err.message;
+    }
+  });
+
+  async function inspectAESEnvelope(tok) {
+    const bar = $("aes-envelope-bar");
+    if (!tok || !tok.trim().startsWith("EOE1.")) {
+      bar.classList.add("hidden");
+      return;
+    }
+    try {
+      const meta = await apiPost("/api/aes-gcm/inspect", { ciphertext_token: tok.trim() });
+      bar.classList.remove("hidden");
+      bar.innerHTML = `
+        <span class="chip cyan">${escapeHtml(meta.alg)}</span>
+        <span class="chip violet">${escapeHtml(meta.kdf)}-${escapeHtml(meta.hash_label)} (${meta.iterations.toLocaleString()} iters)</span>
+        <span class="chip">${meta.tag_bits}-bit GHASH Tag</span>
+        <span class="chip">Salt ${meta.salt_hex.length / 2}B · IV ${meta.iv_hex.length / 2}B · CT ${meta.ct_bytes_len}B</span>
+      `;
+    } catch {
+      bar.classList.add("hidden");
+    }
+  }
+
+  $("btn-aes-inspect").addEventListener("click", () => {
+    const tok = $("aes-crack-token").value.trim();
+    if (!tok) {
+      alert("Paste an EOE1. token first.");
+      return;
+    }
+    inspectAESEnvelope(tok);
+  });
+
+  // Live demo token generators so samples are 100% genuine fresh EOE1. AES-256-GCM envelopes
+  document.querySelectorAll("[data-aes-sample]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const kind = btn.dataset.aesSample;
+      setLoading(btn, true, "Generating...");
+      try {
+        let pass = "obsidian";
+        let iters = 10000;
+        let msg = "Authenticated AES-256-GCM cracked because weak passphrases collapse 2^256 down to 2^8!";
+        if (kind === "pin4") {
+          pass = "7391";
+          iters = 10000;
+          msg = "4-digit PIN 7391 collapses AES-256-GCM into a 14-qubit Grover search (100 iterations)!";
+        } else if (kind === "ext600k") {
+          pass = "shadow";
+          iters = 600000;
+          msg = "Real 600,000-iteration PBKDF2-SHA256 AES-256-GCM envelope decrypted via Grover custom wordlist!";
+        }
+        const res = await apiPost("/api/aes-gcm/encrypt", {
+          plaintext: msg,
+          passphrase: pass,
+          iterations: iters,
+          key_bits: 256,
+        });
+        $("aes-crack-token").value = res.encrypted_token;
+        if (kind === "pin4") {
+          modeSel.value = "pin4";
+        } else if (kind === "ext600k") {
+          modeSel.value = "custom_wordlist";
+          $("aes-custom-wordlist").value = "alpha\nbravo\ncharlie\nshadow\nobsidian\nquantum\nvortex\nfalcon\ncipher\nmatrix\nphoenix\nnebula\n0000\n1234\n7391\n9999";
+        } else {
+          modeSel.value = "wordlist_256";
+        }
+        syncCustomWrap();
+        await inspectAESEnvelope(res.encrypted_token);
+      } catch (err) {
+        alert(`Demo token error: ${err.message}`);
+      } finally {
+        setLoading(btn, false);
+      }
+    });
+  });
+
+  $("btn-aes-crack").addEventListener("click", async () => {
+    const tok = $("aes-crack-token").value.trim();
+    if (!tok) {
+      alert("Paste an EOE1. AES-256-GCM token or click a live demo token button first.");
+      return;
+    }
+    const btn = $("btn-aes-crack");
+    const mode = modeSel.value;
+    setLoading(btn, true, mode === "pin4" ? "Running 15-Qubit Grover over 10,000 PINs..." : "Running AES-GCM Grover Circuit...");
+    try {
+      const itersRaw = $("aes-grover-iters").value.trim();
+      const res = await apiPost("/api/aes-gcm/grover-crack", {
+        ciphertext_token: tok,
+        attack_mode: mode,
+        custom_wordlist: mode === "custom_wordlist" ? $("aes-custom-wordlist").value : null,
+        shots: Number($("aes-shots").value),
+        iterations: itersRaw === "" ? null : Number(itersRaw),
+      });
+      renderAESGCMCrackResults(res);
+    } catch (err) {
+      alert(`AES-GCM Grover crack error: ${err.message}`);
+    } finally {
+      setLoading(btn, false);
+    }
+  });
+}
+
+function renderAESGCMCrackResults(res) {
+  $("aes-crack-result").classList.remove("hidden");
+  const verdict = $("aes-crack-verdict");
+
+  if (res.envelope) {
+    const bar = $("aes-envelope-bar");
+    bar.classList.remove("hidden");
+    bar.innerHTML = `
+      <span class="chip cyan">${escapeHtml(res.envelope.alg)}</span>
+      <span class="chip violet">${escapeHtml(res.envelope.kdf)}-${escapeHtml(res.envelope.hash_label)} (${res.envelope.iterations.toLocaleString()} iters)</span>
+      <span class="chip">${res.envelope.tag_bits}-bit GHASH Tag</span>
+      <span class="chip">Entropy Collapsed: -${res.entropy_collapse_bits} bits (2^${res.envelope.key_bits} &rarr; 2^${res.search_bits})</span>
+    `;
+  }
+
+  if (res.success) {
+    verdict.className = "verdict-banner success";
+    verdict.textContent =
+      `AUTHENTICATED ${res.envelope.alg} CRACKED! 128-bit GHASH tag oracle marked |${res.recovered_index_binary}⟩ in ${res.iterations_used} Grover iterations (${res.speedup_vs_classical_avg}× faster than classical average).`;
+    $("aes-crack-pass-banner").classList.remove("hidden");
+    $("aes-crack-pass").textContent = `"${res.recovered_passphrase}"  (Index #${res.recovered_index} · |${res.recovered_index_binary}⟩)`;
+    $("aes-crack-derived-key").textContent = res.derived_key_hex;
+    $("aes-crack-pt-banner").classList.remove("hidden");
+    $("aes-crack-pt").textContent = res.decrypted_plaintext;
+  } else {
+    verdict.className = "verdict-banner danger";
+    verdict.textContent =
+      `PASSPHRASE NOT IN ${res.space_label.toUpperCase()} (${res.candidates_checked.toLocaleString()} candidates checked). Zero states marked (M = 0) — strong passphrases keep AES-256 post-quantum secure!`;
+    $("aes-crack-pass-banner").classList.add("hidden");
+    $("aes-crack-pt-banner").classList.add("hidden");
+  }
+
+  $("aes-kpi-space").textContent = `2^${res.search_bits} (${res.hilbert_space_size.toLocaleString()})`;
+  $("aes-kpi-speedup").textContent = `${res.quantum_oracle_calls} vs ${res.classical_avg_queries.toLocaleString()} (${res.speedup_vs_classical_avg}×)`;
+  $("aes-kpi-prob").textContent = `${(res.top_measured_probability * 100).toFixed(1)}%`;
+  $("aes-kpi-time").textContent = `${res.num_qubits}q · ${res.elapsed_ms} ms`;
+
+  if (res.amplitude_evolution && res.amplitude_evolution.length) {
+    renderAmplitudeChart($("aes-amp-chart"), res.amplitude_evolution);
+  }
+  if (res.measurement_distribution && res.measurement_distribution.length) {
+    renderBarChart($("aes-hist-chart"), res.measurement_distribution, {
+      labelKey: "candidate",
+      valueKey: "probability",
+      highlightKey: "is_solution",
+      subLabelKey: "index_binary",
+      xTitle: "Quantum-Measured Candidate Passphrase / PIN",
+    });
+  }
+  if (res.circuit) {
+    setInspectorCircuit("aesgcm", res.circuit);
+  }
+}
+
+/* ============================================================================
+ * 10. TAB NAVIGATION & BOOTSTRAP
  * ============================================================================ */
 
 function initTabs() {
@@ -1965,7 +2224,7 @@ async function checkHealth() {
     const res = await fetch("/api/health");
     const data = await res.json();
     pill.classList.add("ready");
-    pill.innerHTML = `<span class="dot"></span><span>Qiskit ${data.qiskit_version} &middot; Aer ${data.qiskit_aer_version} &middot; v2.4.1 QNN</span>`;
+    pill.innerHTML = `<span class="dot"></span><span>Qiskit ${data.qiskit_version} &middot; Aer ${data.qiskit_aer_version} &middot; v2.5 AES-GCM</span>`;
   } catch {
     pill.innerHTML = `<span class="dot"></span><span>Backend Offline</span>`;
   }
@@ -1979,5 +2238,6 @@ document.addEventListener("DOMContentLoaded", () => {
   initQOTPModule();
   initRSAModule();
   initQNNModule();
+  initAESGCMModule();
   checkHealth();
 });

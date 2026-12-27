@@ -31,7 +31,11 @@
    - **Multi-Layer Encryption Stack Builder**: Stack 1–6 custom layers (including up to 16-bit Q-SPN, Vigenère, Repeating-Key XOR, Single-Byte XOR, Caesar, Hex, and Base64).
    - **Recursive QNN + Grover Onion Peeler**: Uses the QNN to identify each outer layer (peeling up to 8 layers deep), launches QNN-aware Grover circuits to recover that layer's key even over nested ciphers, stealth low-key XOR, `QSPN1.` tokens under Repeating-Key XOR, and raw Q-SPN ECB/CTR hex without headers—showing live training curves, a 7×7 confusion matrix, and the full recovered key chain.
 
-6. **Interactive Quantum Circuit Inspector**
+6. **Real AES-256-GCM (`EOE1.`) Grover Wordlist & PIN Cracker (Tab 6)**
+   - Standards-compliant OpenSSL **AES-256-GCM + PBKDF2-HMAC-SHA256 (`EOE1.`)** token builder, verifier, and envelope inspector.
+   - Demonstrates how weak human passphrases or 3–4 digit PINs collapse AES-256 ($2^{256}$) down to $N = 2^k$ states, executing genuine **$(k+1)$-qubit Qiskit Grover circuits** (up to **15 qubits / 16,384 states / 100 iterations** for 4-digit PINs `0000`–`9999`, plus 256/1,024-word dictionaries and custom wordlists on up to `600,000`-iteration tokens) with the 128-bit GHASH tag as an exact oracle.
+
+7. **Interactive Quantum Circuit Inspector**
    - Color-coded interactive SVG circuit diagrams with gate hover tooltips, Qiskit ASCII schematics, and one-click **OpenQASM 2.0** copy/download across all modules.
 
 ## Quick Start

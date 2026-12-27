@@ -131,17 +131,17 @@ body {
 /* Module Tabs */
 .module-nav {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 10px;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 8px;
   margin-bottom: 20px;
 }
 
 .nav-tab {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   text-align: left;
-  padding: 13px 15px;
+  padding: 11px 12px;
   border-radius: var(--radius);
   background: var(--bg-surface);
   border: 1px solid var(--border);
@@ -1403,6 +1403,12 @@ input[type="range"] {
 }
 
 /* Responsive */
+@media (max-width: 1280px) {
+  .module-nav {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
 @media (max-width: 1080px) {
   .module-nav {
     grid-template-columns: repeat(2, 1fr);

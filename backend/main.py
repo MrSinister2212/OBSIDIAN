@@ -12,6 +12,12 @@ from fastapi.staticfiles import StaticFiles
 import qiskit
 import qiskit_aer
 
+from backend.quantum.aes_gcm_grover import (
+    decrypt_eoe1_aes_gcm,
+    encrypt_eoe1_aes_gcm,
+    inspect_eoe1_token,
+    run_aes_gcm_grover_attack,
+)
 from backend.quantum.bb84_qkd import bb84_decrypt_text, bb84_encrypt_text, run_bb84_simulation
 from backend.quantum.classical_grover import repeating_xor_encrypt_hex, vigenere_transform
 from backend.quantum.multilayer_peeler import encrypt_multilayer, run_qnn_multilayer_crack
@@ -28,6 +34,10 @@ from backend.quantum.symmetric_grover import (
     xor_encrypt_hex,
 )
 from backend.schemas import (
+    AESGCMDecryptRequest,
+    AESGCMEncryptRequest,
+    AESGCMGroverCrackRequest,
+    AESGCMInspectRequest,
     BB84DecryptRequest,
     BB84EncryptRequest,
     BB84SimulateRequest,
@@ -56,7 +66,7 @@ FRONTEND_DIR = BASE_DIR / "frontend"
 app = FastAPI(
     title="OBSIDIAN — Quantum Cryptography & Cryptanalysis API",
     description="Interactive Quantum Cryptography & Quantum Circuit Cryptanalysis Platform powered by Qiskit.",
-    version="2.2.0",
+    version="2.5.0",
 )
 
 app.add_middleware(
@@ -88,6 +98,7 @@ def health() -> Dict[str, Any]:
             "qotp",
             "rsa_shor",
             "qnn_multilayer",
+            "aes_gcm_grover",
         ],
     }
 
@@ -382,6 +393,54 @@ def api_multilayer_crack(req: MultiLayerCrackRequest) -> Dict[str, Any]:
             ciphertext_input=req.ciphertext_input,
             max_layers=req.max_layers,
             shots=req.shots,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# --- Module 6: Real AES-256-GCM (EOE1.) Grover Wordlist / PIN Cracker ---
+
+@app.post("/api/aes-gcm/encrypt")
+def api_aes_gcm_encrypt(req: AESGCMEncryptRequest) -> Dict[str, Any]:
+    try:
+        return encrypt_eoe1_aes_gcm(
+            plaintext=req.plaintext,
+            passphrase=req.passphrase,
+            iterations=req.iterations,
+            key_bits=req.key_bits,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/aes-gcm/decrypt")
+def api_aes_gcm_decrypt(req: AESGCMDecryptRequest) -> Dict[str, Any]:
+    try:
+        return decrypt_eoe1_aes_gcm(
+            token_str=req.ciphertext_token,
+            passphrase=req.passphrase,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/aes-gcm/inspect")
+def api_aes_gcm_inspect(req: AESGCMInspectRequest) -> Dict[str, Any]:
+    try:
+        return inspect_eoe1_token(req.ciphertext_token)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/aes-gcm/grover-crack")
+def api_aes_gcm_grover_crack(req: AESGCMGroverCrackRequest) -> Dict[str, Any]:
+    try:
+        return run_aes_gcm_grover_attack(
+            ciphertext_token=req.ciphertext_token,
+            attack_mode=req.attack_mode,
+            custom_wordlist=req.custom_wordlist,
+            shots=req.shots,
+            iterations=req.iterations,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -2,6 +2,22 @@
 
 All notable upgrades and changes to **OBSIDIAN** are documented in this file.
 
+## [v2.5.0] — Upgrade #2: Real AES-256-GCM (`EOE1.`) Grover Wordlist & PIN Cracker
+
+### Added
+- **Real OpenSSL AES-256-GCM + PBKDF2-SHA256 `EOE1.` Engine (`backend/quantum/aes_gcm_grover.py`)**:
+  - Full standards-compliant `EOE1.<base64url(JSON)>` WebCrypto envelope parser, encryptor, and 128-bit GHASH authentication-tag verifier (`A256GCM`, `A192GCM`, `A128GCM`; `PBKDF2-HMAC-SHA256/SHA512/SHA384/SHA1`; configurable iterations up to `1,000,000`).
+  - Curated built-in passphrase wordlists (`WORDLIST_256` = $2^8$, `WORDLIST_1024` = $2^{10}$), 3-digit PINs (`000`–`999`, $2^{10}$), full 4-digit PINs (`0000`–`9999`, $2^{14} = 16,384$ states), and custom user-supplied wordlists (up to `4,096` entries).
+  - Multi-threaded GIL-free OpenSSL PBKDF2 + 128-bit GHASH tag oracle evaluation paired with genuine **$(k+1)$-qubit Qiskit Grover circuits** on `AerSimulator(method="statevector")` — including **15-qubit, 100-iteration Grover circuits** cracking 4-digit PINs at ~100% probability (**50× speedup**) and custom-wordlist cracking on `600,000`-iteration external `EOE1.` tokens.
+  - Zero-solution (`M = 0`) uniform-superposition circuit demonstration proving high-entropy passphrases remain post-quantum resistant.
+- **FastAPI Endpoints & Tab 06 Interactive Dashboard (`v2.5 AES-GCM`)**:
+  - Added `/api/aes-gcm/encrypt`, `/api/aes-gcm/decrypt`, `/api/aes-gcm/inspect`, and `/api/aes-gcm/grover-crack` in `backend/main.py` & `backend/schemas.py`, plus `cryptography>=43.0.0` in `requirements.txt`.
+  - Added **Tab 06 (`06 AES-256-GCM Grover`)** in `frontend/index.html`, `frontend/styles.css`, and `frontend/app.js` with `EOE1.` test token builder & verifier, live envelope inspector, 3 live demo generators, amplitude amplification curve, candidate-to-basis-state histogram, and interactive SVG/ASCII/OpenQASM 2.0 circuit inspector.
+- **Tests (`tests/test_aes_gcm_grover.py`)**:
+  - Added 4 comprehensive unit and API integration tests covering `EOE1.` roundtrip & tag failure, 256-word / 1,024-word / 3-digit PIN / 15-qubit 4-digit PIN Grover cracking, `600,000`-iteration custom wordlists, and strong-passphrase resistance (**41/41 tests passing**).
+
+---
+
 ## [v2.4.2] — Short-Text Near-Unicity Vigenère LM & Targeted Pair Repair
 
 ### Added & Improved

@@ -6,7 +6,7 @@
   <title>OBSIDIAN — Qiskit Quantum Cryptography &amp; Cryptanalysis Lab</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=1" />
   <link rel="shortcut icon" type="image/svg+xml" href="/favicon.svg?v=1" />
-  <link rel="stylesheet" href="/static/styles.css?v=7" />
+  <link rel="stylesheet" href="/static/styles.css?v=8" />
 </head>
 <body>
   <div class="app-shell">
@@ -76,6 +76,13 @@
         <span class="tab-text">
           <strong>QNN + Multi-Layer</strong>
           <small>6-Qubit VQC &amp; Onion Peeler</small>
+        </span>
+      </button>
+      <button class="nav-tab" data-tab="aesgcm" role="tab" aria-selected="false">
+        <span class="tab-index">06</span>
+        <span class="tab-text">
+          <strong>AES-256-GCM Grover</strong>
+          <small>EOE1. Wordlist &amp; PIN Oracle</small>
         </span>
       </button>
     </nav>
@@ -1125,12 +1132,243 @@
         </div>
       </section>
 
+      <!-- ================================================================ -->
+      <!-- TAB 6: REAL AES-256-GCM (EOE1.) GROVER WORDLIST / PIN CRACKER    -->
+      <!-- ================================================================ -->
+      <section id="tab-aesgcm" class="tab-panel">
+        <div class="module-banner">
+          <div>
+            <h2>Real AES-256-GCM (<code>EOE1.</code>) Grover Wordlist &amp; PIN Quantum Cracker</h2>
+            <p>
+              Full-entropy 256-bit AES-GCM keys are post-quantum secure (<code>~2<sup>128</sup></code> Grover steps),
+              <strong>but weak human passphrases or 3–4 digit PINs collapse the effective search space to <code>N = 2<sup>k</sup></code></strong>.
+              A real <code>(k+1)</code>-qubit Qiskit Grover circuit searches indexed candidates in <code>O(&radic;N)</code> authenticated
+              <strong>128-bit GHASH tag</strong> oracle queries and decrypts genuine PBKDF2-SHA256 + AES-256-GCM ciphertexts.
+            </p>
+          </div>
+          <div class="badge-row">
+            <span class="chip cyan">Real OpenSSL AES-256-GCM</span>
+            <span class="chip violet">Up to 15-Qubit (16,384 States)</span>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <!-- 1. Real EOE1. AES-256-GCM Builder & Verifier -->
+          <div class="card">
+            <div class="card-header">
+              <h3>1. Real <code>EOE1.</code> AES-256-GCM Encryptor &amp; Verifier</h3>
+              <span class="card-tag">PBKDF2-SHA256 + 128-bit Tag</span>
+            </div>
+
+            <div class="form-group">
+              <label for="aes-plaintext">Plaintext Message</label>
+              <textarea id="aes-plaintext" rows="2">There is a darkness up ahead, I'll see you where the shadow ends.</textarea>
+            </div>
+
+            <div class="sample-bar">
+              <span class="muted">Weak/Strong presets:</span>
+              <button class="preset-btn" type="button" data-aes-preset="word">Word ("obsidian")</button>
+              <button class="preset-btn" type="button" data-aes-preset="pin4">4-Digit PIN ("7391")</button>
+              <button class="preset-btn" type="button" data-aes-preset="pin3">3-Digit PIN ("407")</button>
+              <button class="preset-btn" type="button" data-aes-preset="ext600k">600K-Iter ("shadow")</button>
+              <button class="preset-btn" type="button" data-aes-preset="strong">Strong Key (Safe)</button>
+            </div>
+
+            <div class="form-row triple">
+              <div class="form-group">
+                <label for="aes-passphrase">Passphrase or PIN</label>
+                <input id="aes-passphrase" type="text" value="obsidian" placeholder="e.g. obsidian or 7391" />
+              </div>
+              <div class="form-group">
+                <label for="aes-iterations">PBKDF2 Iterations</label>
+                <select id="aes-iterations">
+                  <option value="1000">1,000 (fast)</option>
+                  <option value="10000" selected>10,000 (demo)</option>
+                  <option value="100000">100,000 (OWASP)</option>
+                  <option value="600000">600,000 (WebCrypto)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="aes-key-bits">AES Key Size</label>
+                <select id="aes-key-bits">
+                  <option value="256" selected>AES-256-GCM</option>
+                  <option value="192">AES-192-GCM</option>
+                  <option value="128">AES-128-GCM</option>
+                </select>
+              </div>
+            </div>
+
+            <button id="btn-aes-encrypt" class="btn btn-primary full-width" type="button">
+              Encrypt to Real EOE1. AES-256-GCM Token
+            </button>
+
+            <div id="aes-enc-output" class="output-box hidden">
+              <div class="code-field">
+                <div class="field-action-head">
+                  <label>Authenticated <code>EOE1.</code> AES-GCM Token</label>
+                  <div class="mini-btn-row">
+                    <button id="btn-aes-copy-token" class="btn btn-secondary btn-xs" type="button">Copy</button>
+                    <button id="btn-aes-send-token" class="btn btn-danger-outline btn-xs" type="button">Send to Grover Cracker &rarr;</button>
+                  </div>
+                </div>
+                <code id="aes-out-token" class="selectable">—</code>
+              </div>
+              <div class="kv-grid">
+                <div><span>Derived AES Key (Hex)</span><strong id="aes-out-key" class="mono">—</strong></div>
+                <div><span>Envelope Metadata</span><strong id="aes-out-meta" class="mono">—</strong></div>
+              </div>
+            </div>
+
+            <div class="divider"></div>
+            <div class="sub-header">
+              <h4>Verify / Decrypt Any <code>EOE1.</code> Token with Passphrase</h4>
+              <small class="muted">128-bit GHASH authentication check</small>
+            </div>
+            <div class="form-group">
+              <textarea id="aes-dec-token" rows="2" placeholder="Paste EOE1.... token here"></textarea>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <input id="aes-dec-pass" type="text" placeholder="Passphrase or PIN to verify" />
+              </div>
+              <div class="form-group">
+                <button id="btn-aes-decrypt" class="btn btn-secondary full-width" type="button">Verify &amp; Decrypt</button>
+              </div>
+            </div>
+            <div id="aes-dec-result" class="inline-result hidden"></div>
+          </div>
+
+          <!-- 2. Real EOE1. AES-256-GCM Grover Cracker -->
+          <div class="card card-accent-rose">
+            <div class="card-header">
+              <h3>2. Grover Wordlist / PIN Quantum Cracker</h3>
+              <span class="card-tag danger">Authenticated GCM Oracle</span>
+            </div>
+
+            <div class="form-group">
+              <label for="aes-crack-token">Paste Real <code>EOE1.</code> AES-256-GCM Ciphertext <small class="muted">(passphrase unknown)</small></label>
+              <textarea id="aes-crack-token" rows="3" placeholder="Paste any EOE1.eyJ2IjoxLCJhbGciOiJBMjU2R0NN... token or generate a live sample below..."></textarea>
+            </div>
+
+            <div class="sample-bar">
+              <span class="muted">Live demo token:</span>
+              <button class="preset-btn" type="button" data-aes-sample="word">256-Word Dict (9q)</button>
+              <button class="preset-btn" type="button" data-aes-sample="pin4">4-Digit PIN (15q / 16K)</button>
+              <button class="preset-btn" type="button" data-aes-sample="ext600k">600K-Iter Custom List</button>
+              <button id="btn-aes-inspect" class="preset-btn" type="button">Inspect Envelope</button>
+            </div>
+
+            <div id="aes-envelope-bar" class="feature-pills hidden"></div>
+
+            <div class="form-row triple">
+              <div class="form-group">
+                <label for="aes-attack-mode">Candidate Search Space</label>
+                <select id="aes-attack-mode">
+                  <option value="wordlist_256" selected>Built-In Wordlist (256 / 8q)</option>
+                  <option value="wordlist_1024">Extended Wordlist (1,024 / 10q)</option>
+                  <option value="pin3">3-Digit PIN 000–999 (1,024 / 10q)</option>
+                  <option value="pin4">4-Digit PIN 0000–9999 (16,384 / 14q)</option>
+                  <option value="custom_wordlist">Custom Wordlist / PINs</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="aes-shots">Simulation Shots</label>
+                <select id="aes-shots">
+                  <option value="256">256 shots</option>
+                  <option value="512" selected>512 shots</option>
+                  <option value="1024">1024 shots</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="aes-grover-iters">Grover Iters <small class="muted">(blank=opt)</small></label>
+                <input id="aes-grover-iters" type="number" min="1" max="200" placeholder="Optimal √N" />
+              </div>
+            </div>
+
+            <div id="aes-custom-wordlist-wrap" class="form-group hidden">
+              <label for="aes-custom-wordlist">Custom Candidate Passphrases / PINs <small class="muted">(one per line or comma-separated, up to 4,096)</small></label>
+              <textarea id="aes-custom-wordlist" rows="3" placeholder="alpha&#10;bravo&#10;shadow&#10;obsidian&#10;quantum&#10;vortex&#10;7391"></textarea>
+            </div>
+
+            <button id="btn-aes-crack" class="btn btn-danger full-width" type="button">
+              &#9889; Crack EOE1. AES-256-GCM with Grover Circuit
+            </button>
+
+            <div id="aes-crack-result" class="output-box hidden">
+              <div id="aes-crack-verdict" class="verdict-banner success"></div>
+              <div id="aes-crack-pass-banner" class="working-key-banner hidden">
+                <span class="label">RECOVERED PASSPHRASE / PIN (128-BIT GCM TAG VERIFIED)</span>
+                <strong id="aes-crack-pass" class="mono">—</strong>
+                <div class="muted mono" style="font-size:0.73rem;margin-top:4px;word-break:break-all;">
+                  Derived AES Key: <span id="aes-crack-derived-key">—</span>
+                </div>
+              </div>
+              <div id="aes-crack-pt-banner" class="decrypted-banner hidden">
+                <span class="label">AUTHENTICATED DECRYPTED PLAINTEXT</span>
+                <p id="aes-crack-pt"></p>
+              </div>
+              <div class="kpi-row">
+                <div class="kpi">
+                  <span>Collapsed Space</span>
+                  <strong id="aes-kpi-space" class="mono cyan-text">—</strong>
+                </div>
+                <div class="kpi">
+                  <span>Grover Speedup</span>
+                  <strong id="aes-kpi-speedup" class="mono emerald-text">—</strong>
+                </div>
+                <div class="kpi">
+                  <span>Quantum Prob</span>
+                  <strong id="aes-kpi-prob" class="mono violet-text">—</strong>
+                </div>
+                <div class="kpi">
+                  <span>Qubits / Time</span>
+                  <strong id="aes-kpi-time" class="mono">—</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Row 2: Amplitude Amplification & Candidate State Histogram -->
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <h3>Grover Amplitude Amplification Evolution</h3>
+              <span class="card-tag">Simulated vs sin&sup2;((2t+1)&theta;)</span>
+            </div>
+            <div id="aes-amp-chart" class="chart-container">
+              <div class="empty-state">Run an AES-256-GCM Grover attack to plot quantum amplitude amplification across iterations.</div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-header">
+              <h3>Top Quantum-Measured Candidate States</h3>
+              <span class="card-tag">|index&rang; &rarr; Passphrase / PIN</span>
+            </div>
+            <div id="aes-hist-chart" class="chart-container">
+              <div class="empty-state">Measurement histogram mapping basis states to candidate passphrases will appear here.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Row 3: Live AES-256-GCM Grover Circuit Inspector -->
+        <div class="card">
+          <div class="card-header">
+            <h3 id="aesgcm-circuit-title">AES-256-GCM Grover Wordlist / PIN Quantum Circuit</h3>
+            <div class="circuit-actions" data-inspector="aesgcm"></div>
+          </div>
+          <div id="aesgcm-circuit-body" class="circuit-body">
+            <div class="empty-state">Run an AES-256-GCM Grover crack to inspect the Qiskit index-superposition, oracle, and diffuser circuit.</div>
+          </div>
+        </div>
+      </section>
+
     </main>
   </div>
 
   <!-- Global Hover Tooltip for Interactive SVG Circuit Gates -->
   <div id="svg-tooltip" class="svg-tooltip hidden"></div>
 
-  <script src="/static/app.js?v=7"></script>
+  <script src="/static/app.js?v=8"></script>
 </body>
 </html>
