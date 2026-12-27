@@ -1418,7 +1418,8 @@ function initRSAModule() {
 
   $("btn-shor-attack").addEventListener("click", async () => {
     const btn = $("btn-shor-attack");
-    setLoading(btn, true, "Running Shor QPE + Inverse QFT...");
+    const algo = $("shor-algo").value;
+    setLoading(btn, true, algo === "iqpe" ? "Running Iterative QPE (n+1 Qubits)..." : "Running Parallel QPE + Inverse QFT...");
     try {
       const pastedToken = $("shor-paste-token").value.trim();
       const nVal = Number($("shor-n").value);
@@ -1431,6 +1432,7 @@ function initRSAModule() {
         e: pastedToken ? null : eRaw === "" ? null : Number(eRaw),
         a: aRaw === "" ? null : Number(aRaw),
         shots: Number($("shor-shots").value),
+        algorithm: algo,
         encrypted_token: pastedToken || null,
         ciphertext_blocks: matchesEnc ? state.rsaEnc.ciphertext_blocks : null,
         chunk_bits: matchesEnc ? state.rsaEnc.chunk_bits : null,
@@ -1442,12 +1444,25 @@ function initRSAModule() {
       const verdict = $("shor-verdict");
       verdict.className = `verdict-banner ${res.success ? "success" : "warn"}`;
       verdict.textContent = res.success
-        ? `RSA MODULUS FACTORED! Shor's QPE circuit factored N=${res.n} into ${res.recovered_p} × ${res.recovered_q} (base a=${res.a_used}, order r=${res.order_r || "GCD"}).`
+        ? `RSA-${res.modulus_bits}b MODULUS FACTORED via ${res.algorithm.toUpperCase()}! N=${res.n.toLocaleString()} = ${res.recovered_p} × ${res.recovered_q} (base a=${res.a_used}, order r=${res.order_r !== null ? res.order_r.toLocaleString() : "GCD"}).`
         : `Base a=${res.a_used} did not yield non-trivial factors (order r=${res.order_r || "none"}) — try auto base or another coprime.`;
 
+      const savBar = $("shor-iqpe-savings");
+      if (res.algorithm === "iqpe") {
+        savBar.classList.remove("hidden");
+        savBar.innerHTML = `
+          <span class="chip cyan">IQPE: ${res.total_qubits}q (1 recycled + ${res.work_qubits} work)</span>
+          <span class="chip violet">Std QPE: ${res.standard_qpe_qubits}q &rarr; Saved ${res.qubits_saved} Qubits</span>
+          <span class="chip">RAM Reduction: ${escapeHtml(res.ram_reduction_factor)}</span>
+          <span class="chip">${res.phase_precision_bits}-bit Phase Precision</span>
+        `;
+      } else {
+        savBar.classList.add("hidden");
+      }
+
       $("shor-factors").textContent = res.success ? `${res.recovered_p} × ${res.recovered_q}` : "Not found";
-      $("shor-order").textContent = res.order_r !== null ? `r = ${res.order_r} (a=${res.a_used})` : `GCD shortcut`;
-      $("shor-d").textContent = res.recovered_d !== null ? `d = ${res.recovered_d}` : "—";
+      $("shor-order").textContent = res.order_r !== null ? `r = ${res.order_r.toLocaleString()} (a=${res.a_used})` : `GCD shortcut`;
+      $("shor-d").textContent = res.recovered_d !== null ? `d = ${res.recovered_d.toLocaleString()}` : "—";
       $("shor-perf").textContent = `${res.total_qubits}q (${res.counting_qubits}+${res.work_qubits}) / ${res.elapsed_ms} ms`;
 
       if (res.decrypted_plaintext !== null) {
@@ -1474,8 +1489,27 @@ function initRSAModule() {
           valueKey: "probability",
           highlightKey: "satisfies_order",
           subLabelKey: "fraction",
-          xTitle: "Measured QPE Phases φ = m / 2^t & Continued Fractions s/r (Green = Exact Order r)",
+          xTitle: `Measured ${res.algorithm.toUpperCase()} Phases φ = m / 2^${res.phase_precision_bits} & Continued Fractions s/r (Green = Exact Order r)`,
         });
+      }
+
+      const traceWrap = $("shor-iqpe-trace-wrap");
+      if (res.iqpe_trace && res.iqpe_trace.length > 0) {
+        traceWrap.classList.remove("hidden");
+        $("shor-iqpe-trace-meta").textContent = `${res.iqpe_trace.length} recycled rounds · ${res.execution_backend}`;
+        const shown =
+          res.iqpe_trace.length <= 16
+            ? res.iqpe_trace
+            : [...res.iqpe_trace.slice(0, 8), { ellipsis: true }, ...res.iqpe_trace.slice(-8)];
+        $("shor-iqpe-trace").innerHTML = shown
+          .map((t) =>
+            t.ellipsis
+              ? `<span class="chip">... (${res.iqpe_trace.length - 16} middle rounds) ...</span>`
+              : `<span class="chip ${t.measured_bit ? "cyan" : ""}">R${t.step}: b=${t.measured_bit} · P(1)=${(t.prob_one * 100).toFixed(0)}% · &phi;=${t.feedback_angle_rad.toFixed(2)}</span>`
+          )
+          .join("");
+      } else {
+        traceWrap.classList.add("hidden");
       }
 
       setInspectorCircuit("shor", res.circuit);
@@ -1496,10 +1530,10 @@ async function generateRSA() {
     state.rsaKeys = res;
     state.rsaEnc = null;
     $("rsa-keys-box").classList.remove("hidden");
-    $("rsa-pub").textContent = `(e=${res.e}, N=${res.n})`;
-    $("rsa-priv").textContent = `(d=${res.d}, N=${res.n})`;
-    $("rsa-phi").textContent = `${res.phi}`;
-    $("rsa-chunk").textContent = `${res.chunk_bits} bits/block`;
+    $("rsa-pub").textContent = `(e=${res.e}, N=${res.n.toLocaleString()})`;
+    $("rsa-priv").textContent = `(d=${res.d.toLocaleString()}, N=${res.n.toLocaleString()})`;
+    $("rsa-phi").textContent = `${res.phi.toLocaleString()}`;
+    $("rsa-chunk").textContent = `${res.iqpe_qubits}q IQPE vs ${res.standard_qpe_qubits}q Std (${res.modulus_bits}-bit)`;
     $("shor-n").value = res.n;
     $("shor-e").value = res.e;
     $("btn-rsa-decrypt").disabled = true;
@@ -2224,7 +2258,7 @@ async function checkHealth() {
     const res = await fetch("/api/health");
     const data = await res.json();
     pill.classList.add("ready");
-    pill.innerHTML = `<span class="dot"></span><span>Qiskit ${data.qiskit_version} &middot; Aer ${data.qiskit_aer_version} &middot; v2.5 AES-GCM</span>`;
+    pill.innerHTML = `<span class="dot"></span><span>Qiskit ${data.qiskit_version} &middot; Aer ${data.qiskit_aer_version} &middot; v2.6 IQPE</span>`;
   } catch {
     pill.innerHTML = `<span class="dot"></span><span>Backend Offline</span>`;
   }

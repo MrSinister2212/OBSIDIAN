@@ -6,7 +6,7 @@
   <title>OBSIDIAN — Qiskit Quantum Cryptography &amp; Cryptanalysis Lab</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=1" />
   <link rel="shortcut icon" type="image/svg+xml" href="/favicon.svg?v=1" />
-  <link rel="stylesheet" href="/static/styles.css?v=8" />
+  <link rel="stylesheet" href="/static/styles.css?v=9" />
 </head>
 <body>
   <div class="app-shell">
@@ -67,8 +67,8 @@
       <button class="nav-tab" data-tab="rsa" role="tab" aria-selected="false">
         <span class="tab-index">04</span>
         <span class="tab-text">
-          <strong>RSA + Shor's Factoring</strong>
-          <small>Quantum Phase Estimation &amp; QFT&dagger;</small>
+          <strong>RSA + 16-Bit IQPE Shor</strong>
+          <small>n+1 Qubits &middot; Up to N &le; 65,535</small>
         </span>
       </button>
       <button class="nav-tab" data-tab="qnn" role="tab" aria-selected="false">
@@ -744,20 +744,20 @@
       </section>
 
       <!-- ================================================================ -->
-      <!-- TAB 4: SMALL-KEY RSA + SHOR'S ALGORITHM FACTORING                -->
+      <!-- TAB 4: UP TO 16-BIT RSA + ITERATIVE QPE (IQPE) SHOR FACTORING    -->
       <!-- ================================================================ -->
       <section id="tab-rsa" class="tab-panel">
         <div class="module-banner">
           <div>
-            <h2>Small-Key RSA &amp; Shor's Algorithm Quantum Period-Finding</h2>
+            <h2>Up to 16-Bit RSA &amp; Beauregard / Kitaev Iterative QPE (IQPE) Shor Factoring</h2>
             <p>
-              Generate an RSA keypair <code>N = p &middot; q</code>, encrypt text into integer blocks <code>c = m<sup>e</sup> mod N</code>,
-              then run a real <strong>Qiskit Quantum Phase Estimation (QPE) + Inverse QFT</strong> circuit to find the multiplicative order <code>r</code>, factor <code>N</code>, recover private key <code>d</code>, and decrypt the message.
+              Replaces standard <code>3n</code>-qubit QPE with <strong>Iterative Quantum Phase Estimation (IQPE)</strong>, recycling a <strong>single counting qubit</strong> via mid-circuit measurement, reset <code>|0&rang;</code>, and classical phase-feedback rotations <code>P(-&phi;<sub>k</sub>)</code>.
+              Cuts qubits from <code>3n &rarr; n + 1</code> (e.g., <strong>48q &rarr; 17q</strong> for 16-bit RSA), factoring moduli up to <strong>N &le; 65,535</strong> live!
             </p>
           </div>
           <div class="badge-row">
-            <span class="chip cyan">Controlled-U Modular Exponentiation</span>
-            <span class="chip violet">Inverse QFT + Continued Fractions</span>
+            <span class="chip cyan">n + 1 Qubits (1 Recycled Count)</span>
+            <span class="chip violet">Up to 16-Bit RSA (N &le; 65,535)</span>
           </div>
         </div>
 
@@ -765,31 +765,32 @@
           <!-- RSA Keygen & Encryptor -->
           <div class="card">
             <div class="card-header">
-              <h3>1. RSA Keypair &amp; Encryptor</h3>
-              <span class="card-tag">Asymmetric Cipher</span>
+              <h3>1. 16-Bit RSA Keypair &amp; Encryptor</h3>
+              <span class="card-tag">Asymmetric Cipher (N &le; 65,535)</span>
             </div>
 
             <div class="form-group">
-              <label>Quick Semiprime Presets (N = p &times; q)</label>
+              <label>Quick Semiprime Presets (4-Bit &rarr; 16-Bit RSA Moduli N = p &times; q)</label>
               <div class="preset-row" id="rsa-presets">
-                <button class="preset-btn" data-p="3" data-q="5">15 (3&times;5)</button>
-                <button class="preset-btn" data-p="3" data-q="7">21 (3&times;7)</button>
-                <button class="preset-btn" data-p="5" data-q="7">35 (5&times;7)</button>
-                <button class="preset-btn" data-p="5" data-q="11">55 (5&times;11)</button>
-                <button class="preset-btn" data-p="7" data-q="11">77 (7&times;11)</button>
-                <button class="preset-btn active" data-p="11" data-q="13">143 (11&times;13)</button>
-                <button class="preset-btn" data-p="13" data-q="19">247 (13&times;19)</button>
+                <button class="preset-btn" data-p="3" data-q="5">15 (4b)</button>
+                <button class="preset-btn" data-p="11" data-q="13">143 (8b)</button>
+                <button class="preset-btn" data-p="29" data-q="37">1,073 (11b)</button>
+                <button class="preset-btn" data-p="59" data-q="61">3,599 (12b)</button>
+                <button class="preset-btn active" data-p="101" data-q="103">10,403 (14b)</button>
+                <button class="preset-btn" data-p="179" data-q="181">32,399 (15b)</button>
+                <button class="preset-btn" data-p="251" data-q="257">64,507 (16b)</button>
+                <button class="preset-btn" data-p="241" data-q="271">65,311 (16b)</button>
               </div>
             </div>
 
             <div class="form-row triple">
               <div class="form-group">
                 <label for="rsa-p">Prime p</label>
-                <input id="rsa-p" type="number" value="11" min="3" max="23" />
+                <input id="rsa-p" type="number" value="101" min="3" max="21845" />
               </div>
               <div class="form-group">
                 <label for="rsa-q">Prime q</label>
-                <input id="rsa-q" type="number" value="13" min="3" max="23" />
+                <input id="rsa-q" type="number" value="103" min="3" max="21845" />
               </div>
               <div class="form-group align-end">
                 <button id="btn-rsa-keygen" class="btn btn-secondary full-width">Generate Keys</button>
@@ -800,14 +801,14 @@
               <div class="kv"><span>Public Key (e, N)</span><strong id="rsa-pub" class="mono cyan-text">—</strong></div>
               <div class="kv"><span>Private Key (d, N)</span><strong id="rsa-priv" class="mono rose-text">—</strong></div>
               <div class="kv"><span>&phi;(N) = (p-1)(q-1)</span><strong id="rsa-phi" class="mono">—</strong></div>
-              <div class="kv"><span>Block Chunk Size</span><strong id="rsa-chunk" class="mono">—</strong></div>
+              <div class="kv"><span>IQPE vs Std QPE Qubits</span><strong id="rsa-chunk" class="mono">—</strong></div>
             </div>
 
             <div class="divider"></div>
 
             <div class="form-group">
               <label for="rsa-plaintext">Plaintext to Encrypt with Public Key (e, N)</label>
-              <input id="rsa-plaintext" type="text" value="RSA broken by Shor!" />
+              <input id="rsa-plaintext" type="text" value="16-bit RSA factored by Iterative QPE Shor!" />
             </div>
             <div class="btn-row">
               <button id="btn-rsa-encrypt" class="btn btn-primary">Encrypt with Public Key</button>
@@ -832,8 +833,8 @@
           <!-- Shor's Quantum Factoring Attack -->
           <div class="card card-accent-rose">
             <div class="card-header">
-              <h3>2. Shor's Quantum Factoring Attack</h3>
-              <span class="card-tag danger">Exponential Speedup</span>
+              <h3>2. Shor's Iterative QPE (IQPE) Factoring Attack</h3>
+              <span class="card-tag danger">n+1 Qubit Scaling</span>
             </div>
 
             <div class="form-group">
@@ -844,7 +845,7 @@
             <div class="form-row triple">
               <div class="form-group">
                 <label for="shor-n">Target Modulus N</label>
-                <input id="shor-n" type="number" value="143" min="15" max="247" />
+                <input id="shor-n" type="number" value="10403" min="15" max="65535" />
               </div>
               <div class="form-group">
                 <label for="shor-e">Public Exponent e</label>
@@ -852,25 +853,35 @@
               </div>
               <div class="form-group">
                 <label for="shor-a">Base a <small class="muted">(blank=auto)</small></label>
-                <input id="shor-a" type="number" min="2" max="246" placeholder="Auto coprime" />
+                <input id="shor-a" type="number" min="2" max="65534" placeholder="Auto coprime" />
               </div>
             </div>
 
-            <div class="form-group">
-              <label for="shor-shots">QPE Simulation Shots</label>
-              <select id="shor-shots">
-                <option value="256">256 shots</option>
-                <option value="1024" selected>1024 shots</option>
-                <option value="2048">2048 shots</option>
-              </select>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="shor-algo">Quantum Phase Estimation Mode</label>
+                <select id="shor-algo">
+                  <option value="iqpe" selected>Iterative QPE — IQPE (n+1 qubits, N &le; 65,535)</option>
+                  <option value="qpe">Legacy Parallel QPE (3n qubits, N &le; 247)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="shor-shots">Simulation Shots</label>
+                <select id="shor-shots">
+                  <option value="256">256 shots</option>
+                  <option value="512" selected>512 shots</option>
+                  <option value="1024">1024 shots</option>
+                </select>
+              </div>
             </div>
 
             <button id="btn-shor-attack" class="btn btn-danger full-width">
-              &#9889; Launch Shor's QPE Factoring Circuit
+              &#9889; Launch Shor's IQPE Factoring Circuit
             </button>
 
             <div id="shor-result" class="output-box hidden">
               <div id="shor-verdict" class="verdict-banner"></div>
+              <div id="shor-iqpe-savings" class="feature-pills hidden"></div>
               <div class="kpi-row">
                 <div class="kpi">
                   <span>Factors (p &times; q)</span>
@@ -898,13 +909,21 @@
           </div>
         </div>
 
-        <!-- Shor Phase Spectrum Chart -->
+        <!-- Shor Phase Spectrum & IQPE Feedback Trace -->
         <div id="shor-chart-card" class="card hidden">
           <div class="card-header">
-            <h3>QPE Phase Measurement Spectrum &amp; Continued Fractions (s / r)</h3>
-            <span class="card-tag">Inverse QFT Output Peaks</span>
+            <h3>QPE / IQPE Phase Measurement Spectrum &amp; Continued Fractions (s / r)</h3>
+            <span class="card-tag">Semi-Classical Inverse QFT Output Peaks</span>
           </div>
           <div id="shor-phase-chart" class="chart-container"></div>
+          <div id="shor-iqpe-trace-wrap" class="hidden">
+            <div class="divider" style="margin:10px 0;"></div>
+            <div class="sub-header" style="margin-bottom:6px;">
+              <h4>Recycled Counting-Qubit Phase-Feedback Trace (Sample Shot)</h4>
+              <small id="shor-iqpe-trace-meta" class="muted mono">—</small>
+            </div>
+            <div id="shor-iqpe-trace" class="feature-pills"></div>
+          </div>
         </div>
 
         <!-- Shor Circuit Inspector -->
@@ -1369,6 +1388,6 @@
   <!-- Global Hover Tooltip for Interactive SVG Circuit Gates -->
   <div id="svg-tooltip" class="svg-tooltip hidden"></div>
 
-  <script src="/static/app.js?v=8"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>

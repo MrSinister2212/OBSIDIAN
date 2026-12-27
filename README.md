@@ -22,9 +22,10 @@
    - Renders **3 synchronized 3D Bloch spheres** (Original → Encrypted → Decrypted), computes exact state fidelity, and verifies information-theoretic secrecy via the ensemble density matrix $\rho_{\text{avg}} = I/2$ (von Neumann entropy = 1.0 bit).
    - Includes a **Multi-Qubit Text QOTP** mode with alternating $Z/X$ basis encoding so both Pauli-$X$ and Pauli-$Z$ keys are physically required.
 
-4. **Small-Key RSA + Shor's Algorithm Quantum Factoring**
-   - Generates small-key RSA keypairs ($N = p \cdot q \le 247$), encrypts/decrypts UTF-8 text blocks, and produces copyable `RSA1.` public ciphertext tokens.
-   - Executes a Qiskit **Quantum Phase Estimation (QPE)** circuit with controlled modular-multiplication unitaries $c\text{-}U^{2^k}$ and an explicit **Inverse QFT**, extracts multiplicative order $r$ via continued fractions, recovers prime factors $(p, q)$ and private key $d$, and auto-decrypts intercepted RSA ciphertext.
+4. **Up to 16-Bit RSA + Iterative QPE (IQPE) Shor's Algorithm Quantum Factoring**
+   - Generates up to **16-bit RSA keypairs ($N = p \cdot q \le 65{,}535$)**, encrypts/decrypts UTF-8 text blocks, and produces copyable `RSA1.` public ciphertext tokens.
+   - Executes **Beauregard / Kitaev Iterative Quantum Phase Estimation (IQPE)** recycling a single counting qubit via mid-circuit measurement, reset, and semi-classical inverse-QFT phase-feedback rotations $P(-\phi_k)$ — cutting qubit requirements from $3n$ down to **$n + 1$** (e.g., **17 qubits vs. 48 qubits** at 16-bit RSA, a $2^{31}\times$ RAM reduction!), alongside legacy Parallel QPE comparison mode ($N \le 247$).
+   - Extracts multiplicative order $r$ via continued fractions + LCM period combination, displays the live recycled-qubit feedback trace, recovers prime factors $(p, q)$ and private key $d$, and auto-decrypts intercepted `RSA1.` ciphertext.
 
 5. **6-Qubit Variational QNN Cipher Classifier & Recursive Multi-Layer Onion Peeler (Tab 5)**
    - Real **6-qubit Qiskit Parameterized Quantum Circuit** (`RY/CZ` angle feature map + 3 trainable `RY/RZ + CNOT` variational layers with data re-uploading = 36 learned quantum gate angles) trained via the exact **Quantum Parameter-Shift Rule** across **7 cipher classes** (`plaintext`, `caesar`, `vigenere`, `xor_single`, `xor_repeating`, `encoding`, `qspn_block`) — achieving **98.4% validation / 98.2% unseen OOD accuracy** and **41/41 (100%)** on multi-layer stack combinations.

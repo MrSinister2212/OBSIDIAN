@@ -136,33 +136,34 @@ class QOTPDecryptTextRequest(BaseModel):
     num_bits: int = Field(..., ge=1)
 
 
-# --- Module 4: Small-Key RSA + Shor's Factoring Circuit ---
+# --- Module 4: Up to 16-Bit RSA + Iterative QPE (IQPE) Shor Factoring ---
 
 class RSAKeygenRequest(BaseModel):
-    p: int = Field(11, ge=3, le=23)
-    q: int = Field(13, ge=3, le=23)
+    p: int = Field(101, ge=3, le=21845)
+    q: int = Field(103, ge=3, le=21845)
     e: Optional[int] = Field(None, ge=3)
 
 
 class RSAEncryptRequest(BaseModel):
     plaintext: str = Field(..., min_length=1, max_length=500)
     e: int = Field(..., ge=3)
-    n: int = Field(..., ge=15)
+    n: int = Field(..., ge=15, le=65535)
 
 
 class RSADecryptRequest(BaseModel):
     ciphertext_blocks: List[int] = Field(..., min_length=1)
     d: int = Field(..., ge=1)
-    n: int = Field(..., ge=15)
+    n: int = Field(..., ge=15, le=65535)
     chunk_bits: int = Field(..., ge=3, le=8)
     original_byte_length: int = Field(..., ge=1)
 
 
 class ShorAttackRequest(BaseModel):
-    n: Optional[int] = Field(None, ge=15, le=247)
+    n: Optional[int] = Field(None, ge=15, le=65535)
     e: Optional[int] = Field(None, ge=3)
     a: Optional[int] = Field(None, ge=2)
-    shots: int = Field(1024, ge=64, le=8192)
+    shots: int = Field(512, ge=16, le=8192)
+    algorithm: str = Field("iqpe", pattern="^(iqpe|qpe)$")
     ciphertext_blocks: Optional[List[int]] = None
     chunk_bits: Optional[int] = None
     original_byte_length: Optional[int] = None

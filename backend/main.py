@@ -66,7 +66,7 @@ FRONTEND_DIR = BASE_DIR / "frontend"
 app = FastAPI(
     title="OBSIDIAN — Quantum Cryptography & Cryptanalysis API",
     description="Interactive Quantum Cryptography & Quantum Circuit Cryptanalysis Platform powered by Qiskit.",
-    version="2.5.0",
+    version="2.6.0",
 )
 
 app.add_middleware(
@@ -341,6 +341,7 @@ def api_shor_attack(req: ShorAttackRequest) -> Dict[str, Any]:
             chunk_bits=req.chunk_bits,
             original_byte_length=req.original_byte_length,
             encrypted_token=req.encrypted_token,
+            algorithm=req.algorithm,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

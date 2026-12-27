@@ -2,6 +2,23 @@
 
 All notable upgrades and changes to **OBSIDIAN** are documented in this file.
 
+## [v2.6.0] — Upgrade #3: Iterative QPE (IQPE) Shor Factoring up to 16-Bit RSA ($N \le 65{,}535$)
+
+### Added
+- **Beauregard / Kitaev Iterative QPE (IQPE) Shor Factoring Engine (`backend/quantum/rsa_shor.py`)**:
+  - Replaced standard $3n$-qubit Parallel QPE with single-counting-qubit **Iterative QPE (IQPE)** using mid-circuit measurement, counting-qubit reset, and semi-classical inverse-QFT phase-feedback rotations $P(-\phi_k)$, cutting qubit requirements from $3n$ down to **$n + 1$** (e.g., **17 qubits vs. 48 qubits** at 16-bit RSA — saving 31 qubits and reducing statevector RAM by **$2^{31}\times$**).
+  - Expanded RSA keygen, encryption/decryption, `RSA1.` public tokens, and live local Shor factoring from 8-bit ($N \le 247$) up to **16-bit RSA moduli ($N \le 65{,}535$)**, factoring 16-bit semiprimes like $64{,}507 = 251 \times 257$ and $65{,}311 = 241 \times 271$ in ~1.1 s.
+  - Implemented authentic Qiskit dynamic circuits (`build_shor_iqpe_dynamic_circuit` with `qc.reset`, `qc.measure`, and `qc.if_test`) executed on `AerSimulator(method="statevector")` for $N \le 63$, paired with an exact $(n+1)$-qubit L3-cache-batched complex128 statevector IQPE simulator (`_simulate_iqpe_statevector_exact`, ~4–8 MB peak RAM at 16-bit) verified statistically equivalent against Qiskit Aer on both dyadic and non-dyadic phase orders.
+  - Added zero-dense-matrix symbolic IQPE blueprint circuits (`build_shor_iqpe_blueprint_circuit`) for interactive SVG, Qiskit ASCII, and OpenQASM 2.0 inspection, prime-factor minimal order reduction (`_minimize_order`), and expanded continued-fraction + LCM period recovery for large orders ($r \sim 30{,}000$).
+  - Retained legacy Parallel QPE (`algorithm="qpe"`, $N \le 247$) as a side-by-side comparison mode.
+- **FastAPI Schemas, Endpoints & Tab 04 Dashboard (`v2.6 IQPE`)**:
+  - Raised RSA modulus limits in `backend/schemas.py` (`n <= 65535`, primes `<= 21845`), added `algorithm` (`iqpe` | `qpe`) to `/api/rsa/shor-attack`, and bumped API version to `2.6.0` in `backend/main.py`.
+  - Upgraded **Tab 04 (`04 RSA + 16-Bit IQPE Shor`)** in `frontend/index.html` and `frontend/app.js` with 8 semiprime presets from 4-bit (`15`) through 16-bit (`64,507` and `65,311`), IQPE vs. Legacy QPE mode selector, live qubit & RAM savings badges, and a recycled-qubit mid-circuit phase-feedback telemetry trace.
+- **Tests (`tests/test_rsa_shor.py`)**:
+  - Added 13 RSA/IQPE tests covering 4-bit to 16-bit moduli ($15$ through $65{,}311$), Qiskit Aer dynamic `reset + if_test` equivalence verification (both $N=15, r=4$ and $N=21, r=6$), legacy QPE comparison & 400 rejection above $247$, and end-to-end 16-bit `/api/rsa/*` API tests (**49/49 tests passing**).
+
+---
+
 ## [v2.5.0] — Upgrade #2: Real AES-256-GCM (`EOE1.`) Grover Wordlist & PIN Cracker
 
 ### Added
